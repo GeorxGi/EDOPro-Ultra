@@ -318,7 +318,11 @@ private:
 		if(!useHinting()) load_flags |= FT_LOAD_NO_HINTING;
 		if(!useAutoHinting()) load_flags |= FT_LOAD_NO_AUTOHINT;
 		if(useMonochrome()) load_flags |= FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO | FT_RENDER_MODE_MONO;
+#ifdef __APPLE__
+		else load_flags |= FT_LOAD_TARGET_LIGHT;
+#else
 		else load_flags |= FT_LOAD_TARGET_NORMAL;
+#endif
 	}
 	u32 getWidthFromCharacter(wchar_t c) const;
 	u32 getWidthFromCharacter(uchar32_t c) const;

@@ -108,6 +108,9 @@ std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs)
 #endif
 #if EDOPRO_MACOS
 	params.UseIntegratedGPU = configs->useIntegratedGpu > 0;
+	const float macScale = EDOPRO_GetBackingScaleFactor();
+	if(configs->dpi_scale < macScale)
+		configs->dpi_scale = macScale;
 #endif
 #endif
 #if !EDOPRO_ANDROID

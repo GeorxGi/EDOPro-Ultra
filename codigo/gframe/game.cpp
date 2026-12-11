@@ -157,8 +157,19 @@ void Game::Initialize() {
 	env = device->getGUIEnvironment();
 	env->getRootGUIElement()->setRelativePosition({ {}, {(irr::s32)(1024 * dpi_scale), (irr::s32)(640 * dpi_scale) } });
 	auto textfont = gGameConfig->textfont;
-	textfont.size = Scale(textfont.size);
 	auto fallbackFonts = gGameConfig->fallbackFonts;
+#if EDOPRO_MACOS
+	if(textfont.font == "fonts/NotoSansJP-Regular.otf") {
+		const char* macFont = "/System/Library/Fonts/Supplemental/Arial.ttf";
+		if(Utils::FileExists(macFont)) {
+			fallbackFonts.push_back(GameConfig::TextFont{ textfont.font, std::max<uint8_t>(textfont.size, 13) });
+			textfont.font = macFont;
+			if(textfont.size < 13)
+				textfont.size = 13;
+		}
+	}
+#endif
+	textfont.size = Scale(textfont.size);
 	for(auto& font : fallbackFonts)
 		font.size = Scale(font.size);
 	guiFont = irr::gui::CGUITTFont::createTTFont(env, textfont, fallbackFonts);
@@ -2167,15 +2178,18 @@ bool Game::MainLoop() {
 		int fpsCounterWidth = fpsCounter->getTextWidth() / (dpi_scale * window_scale.X) + 20; // corner may be curved
 #endif
 		if (is_building || is_siding) {
-			fpsCounter->setRelativePosition(Resize(205, CARD_IMG_HEIGHT + 1, 300, CARD_IMG_HEIGHT + 21));
+			fpsCounter->setRelativePosition(Resize(524, 13, 612, 33));
+		} else if (wRoomListPlaceholder->isVisible()) {
+			fpsCounter->setRelativePosition(Resize(408, 14, 520, 34));
 		} else if (wChat->isVisible()) { // Move it above the chat box
 			fpsCounter->setRelativePosition(Resize(1020 - fpsCounterWidth, 595, 1020, 615));
 		} else { // bottom right of window with a little padding
 			fpsCounter->setRelativePosition(Resize(1024 - fpsCounterWidth, 620, 1024, 640));
 		}
-		wBtnSettings->setVisible(!(is_building || is_siding || dInfo.isInDuel || open_file));
+		wBtnSettings->setVisible(!(is_building || is_siding || dInfo.isInDuel || open_file || wRoomListPlaceholder->isVisible()));
 		EnableMaterial2D(true);
 		fino::DrawPanel();
+		fino::DrawServerBrowser();
 		DrawGUI();
 		DrawSpec();
 		fino::DrawHUD();

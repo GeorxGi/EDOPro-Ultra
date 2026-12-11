@@ -16,10 +16,11 @@ const char* const AREAS_MONSTRUO[] = { "fuego", "sagrada", "circulo" };
 
 struct Area {
 	ClientCard* carta;
-	irr::video::ITexture* tex;
+	const char* nombre;
 	float t0;
 };
 std::vector<Area> areas;
+std::mutex areas_mtx;
 std::unordered_map<std::string, irr::video::ITexture*> texAreas;
 
 irr::video::ITexture* TexArea(const char* nombre) {
@@ -39,10 +40,12 @@ const char* AlAzar(const char* const (&lista)[N]) {
 } // namespace
 
 void DibujarAreas() {
+	std::lock_guard<std::mutex> lk(areas_mtx);
 	for(size_t i = 0; i < areas.size();) {
 		const Area& a = areas[i];
 		const float t = reloj - a.t0;
-		if(t >= AREA_DUR || !a.carta || !a.tex) {
+		auto* tex = a.nombre ? TexArea(a.nombre) : nullptr;
+		if(t >= AREA_DUR || !a.carta || !tex) {
 			areas.erase(areas.begin() + i);
 			continue;
 		}
@@ -58,7 +61,7 @@ void DibujarAreas() {
 		const irr::core::rectf uv((n % AREA_COLS) * cu, (n / AREA_COLS) * cv, (n % AREA_COLS + 1) * cu, (n / AREA_COLS + 1) * cv);
 		const SColor c = escala(SColor(255, 255, 255, 255), alfa);
 		const SColor cs[4] = { c, c, c, c };
-		Quad4(a.tex, q, cs, true, uv);
+		Quad4(tex, q, cs, true, uv);
 		++i;
 	}
 }
@@ -180,7 +183,8 @@ void AreaActivar(ClientCard* pcard, uint32_t code) {
 	const auto* d = gDataManager->GetCardData(code);
 	const uint32_t tipo = d ? d->type : 0;
 	const char* nombre = (tipo & TYPE_TRAP) ? AlAzar(AREAS_TRAMPA) : (tipo & TYPE_SPELL) ? AlAzar(AREAS_MAGIA) : AlAzar(AREAS_MONSTRUO);
-	areas.push_back({ pcard, TexArea(nombre), reloj });
+	std::lock_guard<std::mutex> lk(areas_mtx);
+	areas.push_back({ pcard, nombre, reloj });
 }
 
 void Destellos(ClientCard* pcard) {

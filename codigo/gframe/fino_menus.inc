@@ -17,9 +17,20 @@ irr::core::recti pregunta_caja;
 // carta a la que se va a responder (se muestra al lado de la pregunta para poder leerla)
 uint32_t pregunta_code = 0;
 irr::core::recti pregunta_carta;
+irr::core::recti pregunta_scroll_track;
 std::vector<std::wstring> pregunta_lineas;
 int pregunta_wrap = 0;
-float pregunta_scroll = 0;
+float pregunta_scroll = 0, pregunta_scroll_obj = 0, pregunta_max_scroll = 0;
+float pregunta_line_h = 16.f, pregunta_view_h = 100.f;
+bool pregunta_dragging_scroll = false;
+
+bool EsEspanolMenus() {
+	if(!gGameConfig || gGameConfig->locale.size() < 2)
+		return false;
+	const unsigned char c0 = (unsigned char)gGameConfig->locale[0];
+	const unsigned char c1 = (unsigned char)gGameConfig->locale[1];
+	return (c0 == 'e' || c0 == 'E') && (c1 == 's' || c1 == 'S');
+}
 
 bool EsconderGuardando(irr::gui::IGUIElement* el, irr::core::recti& guardado) {
 	if(!el || !el->isVisible())
@@ -69,6 +80,16 @@ void BotonRedondo(const BotonMenu& b, float escala_k, float hover, bool apretado
 		RectV(cx - w / 2.f, y0, cx + w / 2.f, y0 + h, SColor((irr::u32)(225 * alfa), 30, 30, 33), SColor((irr::u32)(225 * alfa), 14, 14, 16));
 		Contorno(cx - w / 2.f, y0, cx + w / 2.f - 1, y0 + h - 1, 1, SColor((irr::u32)((110 + 120 * hover) * alfa), 215, 170, 60));
 		Texto(fMini, s0, irr::core::recti((int)(cx - w / 2.f), (int)y0, (int)(cx + w / 2.f), (int)(y0 + h)), SColor((irr::u32)(255 * alfa), 240, 236, 225), true);
+		// indicador discreto de atajo de teclado en los botones Si / No
+		if(pregunta_activa && mainGame && (b.bt == mainGame->btnYes || b.bt == mainGame->btnNo)) {
+			const std::wstring hk = (b.bt == mainGame->btnYes) ? L"[Space]" : L"[Del / Esc]";
+			const int hw = AnchoTexto(fMini, hk) + (int)(8 * s);
+			const float hy0 = y0 + h + 2 * s, hh = 14 * s;
+			const SColor hc = (b.bt == mainGame->btnYes)
+				? SColor((irr::u32)(205 * alfa), 236, 198, 96)
+				: SColor((irr::u32)(185 * alfa), 185, 194, 214);
+			Texto(fMini, hk, irr::core::recti((int)(cx - hw / 2.f), (int)hy0, (int)(cx + hw / 2.f), (int)(hy0 + hh)), hc, true);
+		}
 	}
 }
 
@@ -112,7 +133,7 @@ void ArmarPregunta(float s) {
 	const std::wstring msg = g->stQMessage ? g->stQMessage->getText() : L"";
 	const auto lineas = fPan ? Envolver(fPan, msg, (int)(ancho - 40 * s)) : std::vector<std::wstring>{ msg };
 	const float lh = 20 * s;
-	const float alto = 46 * s + lineas.size() * lh + 92 * s;
+	const float alto = 46 * s + lineas.size() * lh + 108 * s;
 	// si es para responder en cadena, la carta que se activo va a la derecha y la pregunta se corre
 	uint32_t code = 0;
 	if(g->dInfo.curMsg == MSG_SELECT_CHAIN && !g->dField.chains.empty())
@@ -120,7 +141,8 @@ void ArmarPregunta(float s) {
 	if(code != pregunta_code) {
 		pregunta_code = code;
 		pregunta_wrap = 0;
-		pregunta_scroll = 0;
+		pregunta_scroll = pregunta_scroll_obj = 0;
+		pregunta_dragging_scroll = false;
 	}
 	const float ancho_carta = code ? 380 * s : 0, sep = code ? 14 * s : 0;
 	const float x0 = W * 0.5f - (ancho + sep + ancho_carta) / 2, y0 = H * 0.42f - alto / 2;
@@ -130,10 +152,10 @@ void ArmarPregunta(float s) {
 	} else
 		pregunta_carta = irr::core::recti();
 	pregunta_caja = irr::core::recti((int)x0, (int)y0, (int)(x0 + ancho), (int)(y0 + alto));
-	const float by = y0 + alto - 48 * s;
+	const float by = y0 + alto - 60 * s;
 	const float bx = x0 + ancho / 2;
-	menu_botones.push_back({ g->btnYes, 51, true, bx - 52 * s, by, 38 * s });
-	menu_botones.push_back({ g->btnNo, 52, false, bx + 52 * s, by, 38 * s });
+	menu_botones.push_back({ g->btnYes, 51, true, bx - 62 * s, by, 38 * s });
+	menu_botones.push_back({ g->btnNo, 52, false, bx + 62 * s, by, 38 * s });
 }
 
 void DibujarCartaPregunta(float a, float s) {
@@ -160,32 +182,50 @@ void DibujarCartaPregunta(float a, float s) {
 			y += 24 * s;
 		}
 		if(fMini)
-			Texto(fMini, L"Se está activando: ¿respondes?", irr::core::recti((int)tx0, (int)(y + 4 * s), (int)(x1 - 8 * s), (int)(y + 22 * s)), SColor((irr::u32)(220 * a), 200, 205, 215));
+			Texto(fMini, EsEspanolMenus() ? L"Se está activando: ¿respondes?" : L"Activating: respond?", irr::core::recti((int)tx0, (int)(y + 4 * s), (int)(x1 - 8 * s), (int)(y + 22 * s)), SColor((irr::u32)(220 * a), 200, 205, 215));
 	}
-	// efecto completo abajo (con la rueda del raton si es largo)
+	// efecto completo abajo (con rueda lineal del raton o arrastre de barra)
 	if(!fTexto)
 		return;
-	const irr::core::recti rt((int)(x0 + 14 * s), (int)(cy0 + ch + 10 * s), (int)(x1 - 18 * s), (int)(y1 - 10 * s));
+	const float dt = (float)std::min<uint32_t>(g->delta_time, 50);
+	const irr::core::recti rt((int)(x0 + 14 * s), (int)(cy0 + ch + 10 * s), (int)(x1 - 20 * s), (int)(y1 - 10 * s));
 	if(pregunta_wrap != rt.getWidth()) {
 		pregunta_wrap = rt.getWidth();
 		const auto txt = gDataManager->GetText(pregunta_code);
 		pregunta_lineas = Envolver(fTexto, std::wstring(txt.data(), txt.size()), rt.getWidth());
 	}
 	const int lh = (int)(fTexto->getDimensionustring(irr::core::ustring(L"Ag")).Height * 1.08f);
-	const float max_scroll = std::max(0.f, (float)(lh * pregunta_lineas.size()) - rt.getHeight());
-	pregunta_scroll = std::max(0.f, std::min(pregunta_scroll, max_scroll));
+	pregunta_line_h = (float)std::max(lh, 10);
+	pregunta_view_h = (float)rt.getHeight();
+	pregunta_max_scroll = std::max(0.f, (float)(lh * pregunta_lineas.size()) - rt.getHeight());
+	pregunta_scroll_obj = std::max(0.f, std::min(pregunta_scroll_obj, pregunta_max_scroll));
+	if(pregunta_dragging_scroll)
+		pregunta_scroll = pregunta_scroll_obj;
+	else
+		pregunta_scroll += (pregunta_scroll_obj - pregunta_scroll) * std::min(1.f, dt / 80.f);
 	int y = rt.UpperLeftCorner.Y - (int)pregunta_scroll;
 	for(const auto& l : pregunta_lineas) {
 		if(y + lh >= rt.UpperLeftCorner.Y && y <= rt.LowerRightCorner.Y)
 			fTexto->drawustring(irr::core::ustring(l.c_str()), irr::core::recti(rt.UpperLeftCorner.X, y, rt.LowerRightCorner.X, y + lh), SColor((irr::u32)(255 * a), 240, 242, 248), false, true, &rt);
 		y += lh;
 	}
-	if(max_scroll > 0) {
+	if(pregunta_max_scroll > 0) {
 		const float sx = x1 - 9 * s, sy0 = (float)rt.UpperLeftCorner.Y, sy1 = (float)rt.LowerRightCorner.Y;
-		Linea(sx, sy0, sx, sy1, 2, SColor((irr::u32)(70 * a), 200, 205, 215));
-		const float h = (sy1 - sy0) * rt.getHeight() / (rt.getHeight() + max_scroll);
-		const float pos = sy0 + (sy1 - sy0 - h) * (pregunta_scroll / max_scroll);
-		Linea(sx, pos, sx, pos + h, 4, SColor((irr::u32)(220 * a), 225, 228, 235));
+		const float pad = std::max(6.f, 7.f * s);
+		pregunta_scroll_track = irr::core::recti((int)(sx - pad), (int)sy0, (int)(sx + pad), (int)sy1);
+		const auto mpos = g->device->getCursorControl()->getPosition();
+		const bool sbHov = pregunta_dragging_scroll || pregunta_scroll_track.isPointInside(mpos);
+		const float halfW = sbHov ? std::max(2.5f, 2.5f * s) : std::max(1.5f, 1.5f * s);
+		const float th = sy1 - sy0;
+		const float h = std::max(20.f, th * rt.getHeight() / std::max(1.f, (float)rt.getHeight() + pregunta_max_scroll));
+		const float pos = sy0 + (th - h) * (pregunta_scroll / pregunta_max_scroll);
+		RectV(sx - halfW, sy0, sx + halfW, sy1, SColor((irr::u32)((sbHov ? 95 : 65) * a), 185, 195, 215), SColor((irr::u32)((sbHov ? 95 : 65) * a), 185, 195, 215));
+		RectV(sx - halfW, pos, sx + halfW, pos + h,
+			  sbHov ? SColor((irr::u32)(245 * a), 248, 212, 104) : SColor((irr::u32)(220 * a), 232, 192, 92),
+			  sbHov ? SColor((irr::u32)(245 * a), 214, 166, 56) : SColor((irr::u32)(220 * a), 192, 148, 52));
+	} else {
+		pregunta_scroll_track = irr::core::recti(0, 0, 0, 0);
+		pregunta_dragging_scroll = false;
 	}
 }
 
@@ -300,12 +340,39 @@ bool ClicMenus(const irr::SEvent& ev) {
 	}
 	// con la pregunta abierta, ningun clic pasa al tablero
 	const bool tapa = pregunta_activa && (pregunta_caja.isPointInside(p) || pregunta_carta.isPointInside(p));
+	auto AplicarDragPregunta = [&](int my) {
+		if(pregunta_max_scroll <= 0.f) return;
+		const float sy0 = (float)pregunta_scroll_track.UpperLeftCorner.Y;
+		const float th = std::max(1.f, (float)pregunta_scroll_track.getHeight());
+		const float h = std::max(20.f, th * pregunta_view_h / std::max(1.f, pregunta_view_h + pregunta_max_scroll));
+		const float usable = std::max(1.f, th - h);
+		const float frac = std::min(1.f, std::max(0.f, ((float)my - sy0 - h * 0.5f) / usable));
+		pregunta_scroll = pregunta_scroll_obj = frac * pregunta_max_scroll;
+	};
+	if(pregunta_dragging_scroll) {
+		if(ev.MouseInput.Event == irr::EMIE_LMOUSE_LEFT_UP || !ev.MouseInput.isLeftPressed()) {
+			pregunta_dragging_scroll = false;
+			return true;
+		}
+		if(ev.MouseInput.Event == irr::EMIE_MOUSE_MOVED) {
+			AplicarDragPregunta(p.Y);
+			return true;
+		}
+	}
 	if(ev.MouseInput.Event == irr::EMIE_MOUSE_WHEEL && pregunta_activa && pregunta_carta.isPointInside(p)) {
-		pregunta_scroll -= ev.MouseInput.Wheel * 40.f;
+		const float d = std::max(-2.5f, std::min(2.5f, ev.MouseInput.Wheel));
+		const float maxStep = pregunta_view_h > 20.f ? pregunta_view_h * 0.45f : pregunta_line_h * 4.f;
+		const float paso = std::min(pregunta_line_h * 2.2f, maxStep);
+		pregunta_scroll_obj = std::max(0.f, std::min(pregunta_scroll_obj - d * paso, pregunta_max_scroll));
 		return true;
 	}
 	switch(ev.MouseInput.Event) {
 	case irr::EMIE_LMOUSE_PRESSED_DOWN:
+		if(pregunta_activa && pregunta_max_scroll > 0.f && pregunta_scroll_track.isPointInside(p)) {
+			pregunta_dragging_scroll = true;
+			AplicarDragPregunta(p.Y);
+			return true;
+		}
 		if(idx < 0)
 			return tapa;
 		menu_apretado = idx;
@@ -328,4 +395,55 @@ bool ClicMenus(const irr::SEvent& ev) {
 	default:
 		return tapa;
 	}
+}
+
+bool TeclaMenus(const irr::SEvent& ev) {
+	auto g = mainGame;
+	if(!g || !g->dInfo.isInDuel || g->is_building || ev.EventType != irr::EET_KEY_INPUT_EVENT)
+		return false;
+	if(!ev.KeyInput.PressedDown || g->HasFocus(irr::gui::EGUIET_EDIT_BOX))
+		return false;
+	if(!g->fadingList.empty())
+		return false;
+
+	auto DispararBoton = [&](irr::gui::IGUIButton* bt) -> bool {
+		if(!bt || !bt->isEnabled())
+			return false;
+		irr::SEvent e{};
+		e.EventType = irr::EET_GUI_EVENT;
+		e.GUIEvent.Caller = bt;
+		e.GUIEvent.Element = nullptr;
+		e.GUIEvent.EventType = irr::gui::EGET_BUTTON_CLICKED;
+		g->device->postEventFromUser(e);
+		return true;
+	};
+
+	const auto k = ev.KeyInput.Key;
+	const bool esSi = (k == irr::KEY_SPACE || k == irr::KEY_RETURN);
+	const bool esNo = (k == irr::KEY_BACK || k == irr::KEY_DELETE || k == irr::KEY_ESCAPE);
+
+	// 1. Dialogo de reaccion / pregunta Si/No (wQuery)
+	if(pregunta_activa && g->wQuery && g->wQuery->isVisible()) {
+		if(esSi || esNo) {
+			// Pequeno margen de 55ms al abrir para evitar disparar dos prompts seguidos por accidente
+			if(pregunta_t < 0.30f)
+				return true;
+			return DispararBoton(esSi ? g->btnYes : g->btnNo);
+		}
+		return false;
+	}
+
+	// 2. Mensaje de aviso en duelo (wMessage)
+	if(g->wMessage && g->wMessage->isVisible() && g->btnMsgOK) {
+		if(esSi || k == irr::KEY_ESCAPE)
+			return DispararBoton(g->btnMsgOK);
+		return false;
+	}
+
+	// 3. Cancelar cadena cuando el juego muestra directamente el boton Cancelar en MSG_SELECT_CHAIN
+	if(esNo && g->dInfo.curMsg == MSG_SELECT_CHAIN && g->btnCancelOrFinish && g->btnCancelOrFinish->isVisible()) {
+		return DispararBoton(g->btnCancelOrFinish);
+	}
+
+	return false;
 }

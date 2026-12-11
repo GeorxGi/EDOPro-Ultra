@@ -4,6 +4,7 @@
 #include <IGUIComboBox.h>
 #include <IGUIButton.h>
 #include <IGUICheckBox.h>
+#include <IGUIStaticText.h>
 #include <IGUIWindow.h>
 #include <ICursorControl.h>
 #include "server_lobby.h"
@@ -25,6 +26,8 @@ std::vector<RoomInfo> ServerLobby::roomsVector;
 std::vector<ServerInfo> ServerLobby::serversVector;
 std::atomic_bool ServerLobby::is_refreshing{ false };
 std::atomic_bool ServerLobby::has_refreshed{ false };
+static uint32_t g_pending_room_id = 0;
+static bool g_pending_room_locked = false;
 
 static size_t WriteMemoryCallback(void* contents, size_t size, size_t nmemb, void* userp) {
 	size_t realsize = size * nmemb;
@@ -273,6 +276,46 @@ void ServerLobby::RefreshRooms() {
 }
 bool ServerLobby::HasRefreshedRooms() {
 	return has_refreshed;
+}
+void ServerLobby::JoinRoomById(uint32_t room_id, bool locked) {
+	mainGame->ebNickName->setText(mainGame->ebNickNameOnline->getText());
+	auto selected = mainGame->serverChoice->getSelected();
+	if(selected < 0 || selected >= (int)serversVector.size()) return;
+	const auto& serverinfo = serversVector[selected].Resolved();
+	if(serverinfo.address.family == epro::Address::UNK)
+		return;
+	g_pending_room_id = room_id;
+	g_pending_room_locked = locked;
+	if(locked) {
+		mainGame->ebRPName->setText(L"");
+		mainGame->wRoomPassword->setVisible(true);
+		mainGame->env->setFocus(mainGame->ebRPName);
+		return;
+	}
+	mainGame->dInfo.secret.pass.clear();
+	mainGame->HideElement(mainGame->wRoomListPlaceholder);
+	DuelClient::StartClient(serverinfo.address, serverinfo.port, room_id, false);
+}
+void ServerLobby::ConfirmRoomPassword() {
+	if(g_pending_room_id == 0) {
+		JoinServer(false);
+		return;
+	}
+	auto selected = mainGame->serverChoice->getSelected();
+	if(selected < 0 || selected >= (int)serversVector.size()) return;
+	const auto& serverinfo = serversVector[selected].Resolved();
+	if(serverinfo.address.family == epro::Address::UNK)
+		return;
+	auto text = mainGame->ebRPName->getText();
+	if(*text == L'\0')
+		return;
+	mainGame->wRoomPassword->setVisible(false);
+	mainGame->dInfo.secret.pass = text;
+	const uint32_t rid = g_pending_room_id;
+	g_pending_room_id = 0;
+	g_pending_room_locked = false;
+	mainGame->HideElement(mainGame->wRoomListPlaceholder);
+	DuelClient::StartClient(serverinfo.address, serverinfo.port, rid, false);
 }
 void ServerLobby::JoinServer(bool host) {
 	mainGame->ebNickName->setText(mainGame->ebNickNameOnline->getText());

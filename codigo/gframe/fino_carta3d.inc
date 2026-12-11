@@ -4,7 +4,7 @@
 // el foil "bursts" con arcoiris que cambia con la inclinacion.
 
 namespace {
-constexpr float HOLO_TILT_MAX = 14.f * irr::core::PI / 180.f; // 14 grados como el componente
+const float HOLO_TILT_MAX = 14.f * irr::core::PI / 180.f; // 14 grados como el componente
 constexpr float HOLO_PERSPECTIVA = 1100.f / 320.f;              // distancia de la camara en anchos de carta
 irr::video::ITexture* tFoil[7] = {};
 // mismos 7 nombres que genera herramientas/hacer_foil.py

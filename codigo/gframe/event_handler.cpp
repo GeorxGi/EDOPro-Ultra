@@ -1835,10 +1835,13 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 		}
 		switch(event.GUIEvent.EventType) {
 		case irr::gui::EGET_ELEMENT_HOVERED: {
-			// Set cursor to an I-Beam if hovering over an edit box
-			if (event.GUIEvent.Caller->getType() == irr::gui::EGUIET_EDIT_BOX && event.GUIEvent.Caller->isEnabled()) {
+			// Set cursor to an I-Beam if hovering over a visible enabled edit box, otherwise clear stuck I-Beam
+			auto* cur = mainGame->device ? mainGame->device->getCursorControl() : nullptr;
+			if (event.GUIEvent.Caller->getType() == irr::gui::EGUIET_EDIT_BOX && event.GUIEvent.Caller->isEnabled() && IsTrulyVisible(event.GUIEvent.Caller)) {
 				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_IBEAM);
 				return true;
+			} else if (cur && cur->getActiveIcon() == irr::gui::ECI_IBEAM) {
+				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_NORMAL);
 			}
 			break;
 		}
@@ -2233,8 +2236,11 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 			return true;
 		}
 		case irr::KEY_ESCAPE: {
-			if(!mainGame->HasFocus(irr::gui::EGUIET_EDIT_BOX))
-				mainGame->device->minimizeWindow();
+			// No minimizar la ventana con Esc: Esc cierra paneles/dialogos o rechaza prompts
+			if(event.KeyInput.PressedDown && !mainGame->HasFocus(irr::gui::EGUIET_EDIT_BOX)) {
+				if(mainGame->gSettings.window && mainGame->gSettings.window->isVisible())
+					mainGame->HideElement(mainGame->gSettings.window);
+			}
 			return true;
 		}
 		case irr::KEY_F9: {
@@ -2294,6 +2300,16 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 		break;
 	}
 	case irr::EET_MOUSE_INPUT_EVENT: {
+		if(event.MouseInput.Event == irr::EMIE_MOUSE_MOVED) {
+			auto* cur = mainGame->device ? mainGame->device->getCursorControl() : nullptr;
+			auto* el = mainGame->env->getRootGUIElement()->getElementFromPoint({ event.MouseInput.X, event.MouseInput.Y });
+			const bool onEdit = el && el->getType() == irr::gui::EGUIET_EDIT_BOX && el->isEnabled() && IsTrulyVisible(el);
+			if(onEdit && cur && cur->getActiveIcon() != irr::gui::ECI_IBEAM) {
+				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_IBEAM);
+			} else if(!onEdit && cur && cur->getActiveIcon() == irr::gui::ECI_IBEAM) {
+				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_NORMAL);
+			}
+		}
 		auto SimulateMouse = [device=mainGame->device, &event](irr::EMOUSE_INPUT_EVENT type) {
 			irr::SEvent simulated = event;
 			simulated.MouseInput.Event = type;

@@ -58,6 +58,8 @@ public:
 	static void GetRoomsThread();
 	static void FillOnlineRooms();
 	static void JoinServer(bool host);
+	static void JoinRoomById(uint32_t room_id, bool locked);
+	static void ConfirmRoomPassword();
 	static std::atomic_bool is_refreshing;
 	static std::atomic_bool has_refreshed;
 };

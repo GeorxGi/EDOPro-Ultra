@@ -118,7 +118,7 @@ void FuentesLetrero() {
 	if(fLetrero && std::fabs(H - fuentesLetreroH) < 1)
 		return;
 	fuentesLetreroH = H;
-	const wchar_t* f = _waccess(L"C:/Windows/Fonts/seguibli.ttf", 0) == 0 ? L"C:/Windows/Fonts/seguibli.ttf" : L"C:/Windows/Fonts/segoeuiz.ttf";
+	const wchar_t* f = BuscarFuenteSistema(EstiloFuente::BLACK_ITALIC);
 	fLetrero = Fuente(f, H * 0.105f);
 	fNumero = Fuente(f, H * 0.15f);
 }
@@ -466,6 +466,14 @@ void OcultarOriginal(irr::gui::IGUIElement* el) {
 	const auto r = el->getRelativePosition();
 	if(r.UpperLeftCorner.X > -5000)
 		el->setRelativePosition(r + irr::core::vector2di(-20000, 0));
+}
+
+void RestaurarOriginal(irr::gui::IGUIElement* el) {
+	if(!el)
+		return;
+	const auto r = el->getRelativePosition();
+	if(r.UpperLeftCorner.X < -5000)
+		el->setRelativePosition(r + irr::core::vector2di(20000, 0));
 }
 
 void ArmarBarra() {
@@ -1003,6 +1011,7 @@ void DibujarAnimCampo() {
 
 void DibujarMenus();
 bool ClicMenus(const irr::SEvent& ev);
+bool TeclaMenus(const irr::SEvent& ev);
 bool ClicInspeccion(const irr::SEvent& ev);
 bool ClicPeligros(const irr::SEvent& ev);
 bool ClicManos(const irr::SEvent& ev);
@@ -1046,12 +1055,19 @@ void ProbarBarra() {
 }
 
 bool PestanaAbierta(bool duelo) {
+	auto g = mainGame;
 	if(!duelo) {
 		pestana = -1;
 		apretado = -1;
+		RestaurarOriginal(g->wReplayControl);
+		RestaurarOriginal(g->btnLeaveGame);
+		RestaurarOriginal(g->btnSpectatorSwap);
+		RestaurarOriginal(g->btnRestartSingle);
+		RestaurarOriginal(g->btnChainIgnore);
+		RestaurarOriginal(g->btnChainAlways);
+		RestaurarOriginal(g->btnChainWhenAvail);
 		return false;
 	}
-	auto g = mainGame;
 	OcultarOriginal(g->wReplayControl);
 	OcultarOriginal(g->btnLeaveGame);
 	OcultarOriginal(g->btnSpectatorSwap);
@@ -1069,6 +1085,8 @@ bool Barra(const irr::SEvent& ev) {
 		return true;
 	if(mainGame->dInfo.isInDuel && ClicPeligros(ev))
 		return true;
+	if(mainGame->dInfo.isInDuel && TeclaMenus(ev))
+		return true;
 	// 19 Jakob: como en otros juegos, Esc (o clic derecho fuera) cierra el panel abierto
 	if(mainGame->dInfo.isInDuel && ev.EventType == irr::EET_KEY_INPUT_EVENT && ev.KeyInput.PressedDown && ev.KeyInput.Key == irr::KEY_ESCAPE && (musica_abierta || pestana >= 0)) {
 		musica_abierta = false;
@@ -1081,6 +1099,8 @@ bool Barra(const irr::SEvent& ev) {
 	}
 	if(ev.EventType != irr::EET_MOUSE_INPUT_EVENT || !mainGame->dInfo.isInDuel)
 		return false;
+	if(PanelMouseEvento(ev))
+		return true;
 	if(ClicBarraLista(ev))
 		return true;
 	if(ClicMenus(ev))

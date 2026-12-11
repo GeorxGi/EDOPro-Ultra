@@ -6,5 +6,6 @@ void EDOPRO_SetupMenuBar(void (*callback)(void));
 void EDOPRO_ToggleFullScreen();
 std::string EDOPRO_GetWindowRect(void* _window);
 void EDOPRO_SetWindowRect(void* _window, const char* rect_string);
+float EDOPRO_GetBackingScaleFactor();
 
 #endif /* EDOPRO_OSX_MENU_H */

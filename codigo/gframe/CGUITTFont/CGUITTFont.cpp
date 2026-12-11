@@ -199,7 +199,7 @@ void SGUITTGlyph::unload() {
 }
 
 #if defined(TT_CONFIG_OPTION_SUBPIXEL_HINTING)
-#define forceHinting(library) do { FT_UInt val = 35; FT_Property_Set(library, "truetype", "interpreter-version", &val); } while(0)
+#define forceHinting(library) do { FT_UInt val = 40; FT_Property_Set(library, "truetype", "interpreter-version", &val); } while(0)
 #else
 #define forceHinting(library) (void)0
 #endif

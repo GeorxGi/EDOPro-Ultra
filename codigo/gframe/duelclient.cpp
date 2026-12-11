@@ -889,6 +889,8 @@ void DuelClient::HandleSTOCPacketLanAsync(const std::vector<uint8_t>& data) {
 			mainGame->HideElement(mainGame->wCreateHost);
 		else if (mainGame->wLanWindow->isVisible())
 			mainGame->HideElement(mainGame->wLanWindow);
+		if(mainGame->wRoomListPlaceholder->isVisible())
+			mainGame->HideElement(mainGame->wRoomListPlaceholder);
 		mainGame->ShowElement(mainGame->wHostPrepare);
 		if(strR.size())
 			mainGame->ShowElement(mainGame->wHostPrepareR);

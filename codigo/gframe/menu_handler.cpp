@@ -28,6 +28,7 @@
 #include "address.h"
 #include "fmt.h"
 #include "localtime.h"
+#include "fino_fx.h"
 
 namespace ygo {
 
@@ -91,6 +92,8 @@ static void LoadReplay() {
 	ReplayMode::StartReplay(start_turn, (mainGame->chkYrp->isChecked() || replay.IsOldReplayMode()));
 }
 bool MenuHandler::OnEvent(const irr::SEvent& event) {
+	if(fino::ServerEvent(event))
+		return true;
 	bool stopPropagation = false;
 	if(mainGame->dField.OnCommonEvent(event, stopPropagation))
 		return stopPropagation;
@@ -118,22 +121,6 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 			break;
 		}
 		switch(event.GUIEvent.EventType) {
-		case irr::gui::EGET_ELEMENT_HOVERED: {
-			// Set cursor to an I-Beam if hovering over an edit box
-			if (event.GUIEvent.Caller->getType() == irr::gui::EGUIET_EDIT_BOX && event.GUIEvent.Caller->isEnabled())
-			{
-				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_IBEAM);
-			}
-			break;
-		}
-		case irr::gui::EGET_ELEMENT_LEFT: {
-			// Set cursor to normal if left an edit box
-			if (event.GUIEvent.Caller->getType() == irr::gui::EGUIET_EDIT_BOX && event.GUIEvent.Caller->isEnabled())
-			{
-				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_NORMAL);
-			}
-			break;
-		}
 		case irr::gui::EGET_BUTTON_CLICKED: {
 			switch(id) {
 			case BUTTON_MODE_EXIT: {
@@ -144,6 +131,7 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 				mainGame->isHostingOnline = true;
 				mainGame->HideElement(mainGame->wMainMenu);
 				mainGame->ShowElement(mainGame->wRoomListPlaceholder);
+				ServerLobby::RefreshRooms();
 				break;
 			}
 			case BUTTON_LAN_REFRESH2: {
@@ -167,7 +155,7 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 				break;
 			}
 			case BUTTON_ROOMPASSWORD_OK: {
-				ServerLobby::JoinServer(false);
+				ServerLobby::ConfirmRoomPassword();
 				break;
 			}
 			case BUTTON_ROOMPASSWORD_CANCEL: {
@@ -1078,8 +1066,11 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 			break;
 		}
 		case irr::KEY_ESCAPE: {
-			if(!mainGame->HasFocus(irr::gui::EGUIET_EDIT_BOX))
-				mainGame->device->minimizeWindow();
+			// No minimizar la ventana con Esc: cerrar ajustes si estan abiertos
+			if(event.KeyInput.PressedDown && !mainGame->HasFocus(irr::gui::EGUIET_EDIT_BOX)) {
+				if(mainGame->gSettings.window && mainGame->gSettings.window->isVisible())
+					mainGame->HideElement(mainGame->gSettings.window);
+			}
 			break;
 		}
 		case irr::KEY_F5: {

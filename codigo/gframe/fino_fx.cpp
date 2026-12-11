@@ -3,7 +3,63 @@
 #include "fino_fx.h"
 #include <algorithm>
 #include <fstream>
+#include <functional>
+#include <mutex>
+#ifdef _WIN32
 #include <io.h>
+#else
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <string>
+namespace {
+inline std::string fino_w2u8(const wchar_t* ws) {
+	if(!ws) return {};
+	std::string out;
+	for(; *ws; ++ws) {
+		unsigned int c = (unsigned int)*ws;
+		if(c < 0x80) {
+			out.push_back((char)c);
+		} else if(c < 0x800) {
+			out.push_back((char)(0xC0 | (c >> 6)));
+			out.push_back((char)(0x80 | (c & 0x3F)));
+		} else if(c < 0x10000) {
+			out.push_back((char)(0xE0 | (c >> 12)));
+			out.push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+			out.push_back((char)(0x80 | (c & 0x3F)));
+		} else {
+			out.push_back((char)(0xF0 | (c >> 18)));
+			out.push_back((char)(0x80 | ((c >> 12) & 0x3F)));
+			out.push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+			out.push_back((char)(0x80 | (c & 0x3F)));
+		}
+	}
+	return out;
+}
+inline int _waccess(const wchar_t* path, int mode) {
+	if(!path) return -1;
+	return access(fino_w2u8(path).c_str(), mode == 0 ? F_OK : mode);
+}
+inline FILE* _wfopen(const wchar_t* path, const wchar_t* mode) {
+	if(!path || !mode) return nullptr;
+	return fopen(fino_w2u8(path).c_str(), fino_w2u8(mode).c_str());
+}
+inline const wchar_t* _wgetenv(const wchar_t* name) {
+	if(!name) return nullptr;
+	const char* v = std::getenv(fino_w2u8(name).c_str());
+	if(!v) return nullptr;
+	static thread_local std::wstring buf;
+	buf.clear();
+	for(const unsigned char* p = (const unsigned char*)v; *p; ++p)
+		buf.push_back((wchar_t)*p);
+	return buf.c_str();
+}
+inline int _wtoi(const wchar_t* s) {
+	return s ? (int)std::wcstol(s, nullptr, 10) : 0;
+}
+}
+#endif
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -22,6 +78,7 @@
 #include "image_manager.h"
 #include "materials.h"
 #include "deck_manager.h"
+#include "server_lobby.h"
 #include "CGUIImageButton/CGUIImageButton.h"
 #include "utils_gui.h"
 #include "ResizeablePanel/ResizeablePanel.h"
@@ -864,10 +921,107 @@ void TexturasHUD() {
 irr::gui::CGUITTFont* Fuente(const wchar_t* preferida, float tam) {
 	auto tf = gGameConfig->textfont;
 	tf.size = (uint8_t)std::min(std::max(tam, 9.f), 90.f);
+#ifdef _WIN32
 	if(preferida && _waccess(preferida, 0) == 0)
 		tf.font = preferida;
+#else
+	if(preferida && _waccess(preferida, 0) == 0)
+		tf.font = fino_w2u8(preferida);
+#endif
 	auto f = irr::gui::CGUITTFont::createTTFont(mainGame->env, tf, gGameConfig->fallbackFonts);
 	return f ? f : mainGame->textFont;
+}
+
+enum class EstiloFuente {
+	BLACK_ITALIC,
+	BLACK,
+	BOLD,
+	SEMIBOLD
+};
+
+const wchar_t* BuscarFuenteSistema(EstiloFuente estilo) {
+	auto elegir = [](std::initializer_list<const wchar_t*> candidatas) -> const wchar_t* {
+		for(const wchar_t* ruta : candidatas) {
+			if(ruta && _waccess(ruta, 0) == 0)
+				return ruta;
+		}
+		return nullptr;
+	};
+	switch(estilo) {
+	case EstiloFuente::BLACK_ITALIC:
+#ifdef _WIN32
+		return elegir({ L"C:/Windows/Fonts/seguibli.ttf", L"C:/Windows/Fonts/segoeuiz.ttf" });
+#elif defined(__APPLE__)
+		return elegir({
+			L"/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+			L"/System/Library/Fonts/Supplemental/Trebuchet MS Bold Italic.ttf",
+			L"/System/Library/Fonts/SFNSItalic.ttf",
+			L"/System/Library/Fonts/SFNS.ttf"
+		});
+#else
+		return elegir({
+			L"/usr/share/fonts/noto/NotoSans-BlackItalic.ttf",
+			L"/usr/share/fonts/noto/NotoSans-BoldItalic.ttf",
+			L"/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+			L"/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
+			L"/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf"
+		});
+#endif
+	case EstiloFuente::BLACK:
+#ifdef _WIN32
+		return elegir({ L"C:/Windows/Fonts/seguibl.ttf", L"C:/Windows/Fonts/segoeuib.ttf" });
+#elif defined(__APPLE__)
+		return elegir({
+			L"/System/Library/Fonts/Supplemental/Arial Black.ttf",
+			L"/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+			L"/System/Library/Fonts/SFNS.ttf"
+		});
+#else
+		return elegir({
+			L"/usr/share/fonts/noto/NotoSans-Black.ttf",
+			L"/usr/share/fonts/noto/NotoSans-Bold.ttf",
+			L"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+			L"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+			L"/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+		});
+#endif
+	case EstiloFuente::BOLD:
+#ifdef _WIN32
+		return elegir({ L"C:/Windows/Fonts/segoeuib.ttf" });
+#elif defined(__APPLE__)
+		return elegir({
+			L"/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+			L"/System/Library/Fonts/Supplemental/Trebuchet MS Bold.ttf",
+			L"/System/Library/Fonts/SFNS.ttf"
+		});
+#else
+		return elegir({
+			L"/usr/share/fonts/noto/NotoSans-Bold.ttf",
+			L"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+			L"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+			L"/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+		});
+#endif
+	case EstiloFuente::SEMIBOLD:
+#ifdef _WIN32
+		return elegir({ L"C:/Windows/Fonts/seguisb.ttf", L"C:/Windows/Fonts/segoeui.ttf" });
+#elif defined(__APPLE__)
+		return elegir({
+			L"/System/Library/Fonts/SFNS.ttf",
+			L"/System/Library/Fonts/Supplemental/Arial.ttf",
+			L"/System/Library/Fonts/Helvetica.ttc"
+		});
+#else
+		return elegir({
+			L"/usr/share/fonts/noto/NotoSans-Medium.ttf",
+			L"/usr/share/fonts/noto/NotoSans-Regular.ttf",
+			L"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			L"/usr/share/fonts/TTF/DejaVuSans.ttf",
+			L"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+		});
+#endif
+	}
+	return nullptr;
 }
 
 void FuentesHUD() {
@@ -875,8 +1029,8 @@ void FuentesHUD() {
 	if(fLP && std::fabs(H - fuentesH) < 1)
 		return;
 	fuentesH = H;
-	const wchar_t* negrita = L"C:/Windows/Fonts/segoeuib.ttf";
-	const wchar_t* negra = _waccess(L"C:/Windows/Fonts/seguibl.ttf", 0) == 0 ? L"C:/Windows/Fonts/seguibl.ttf" : negrita;
+	const wchar_t* negrita = BuscarFuenteSistema(EstiloFuente::BOLD);
+	const wchar_t* negra = BuscarFuenteSistema(EstiloFuente::BLACK);
 	fLP = Fuente(negra, H * 0.046f);
 	fNom = Fuente(negrita, H * 0.022f);
 	fPan = Fuente(negrita, H * 0.02f);
@@ -947,7 +1101,9 @@ const char* const NOMBRES_TIPO[25] = { "guerrero", "lanzador", "hada", "demonio"
 
 void Texto(irr::gui::CGUITTFont* f, const std::wstring& s, irr::core::recti r, SColor color, bool hcentro = false, const irr::core::recti* clip = nullptr) {
 	const irr::core::ustring txt(s.c_str());
-	f->drawustring(txt, r + irr::core::vector2di(1, 2), SColor(color.getAlpha() * 4 / 5, 0, 0, 0), hcentro, true, clip);
+	// Solo sombra suave para texto claro (evita ensuciar texto oscuro sobre chips dorados)
+	if(color.getRed() + color.getGreen() + color.getBlue() > 300)
+		f->drawustring(txt, r + irr::core::vector2di(1, 1), SColor(color.getAlpha() / 2, 0, 0, 0), hcentro, true, clip);
 	f->drawustring(txt, r, color, hcentro, true, clip);
 }
 int AnchoTexto(irr::gui::CGUITTFont* f, const std::wstring& s) {
@@ -1456,7 +1612,11 @@ struct PanelEstado {
 	int ancho_wrap = 0;
 	std::vector<std::wstring> lineas;
 	irr::core::recti caja;   // ultima caja dibujada (para la rueda)
+	irr::core::recti scroll_track;
+	float scroll_view_h = 0.f;
+	float line_h = 16.f;
 	float max_scroll = 0;
+	bool dragging_scroll = false;
 };
 PanelEstado P;
 
@@ -1487,7 +1647,7 @@ void FuentesPanel() {
 	if(fTexto && std::fabs(H - fuentesPanelH) < 1)
 		return;
 	fuentesPanelH = H;
-	fTexto = Fuente(_waccess(L"C:/Windows/Fonts/seguisb.ttf", 0) == 0 ? L"C:/Windows/Fonts/seguisb.ttf" : L"C:/Windows/Fonts/segoeui.ttf", H * 0.0185f);
+	fTexto = Fuente(BuscarFuenteSistema(EstiloFuente::SEMIBOLD), H * 0.0185f);
 }
 
 std::vector<std::wstring> Envolver(irr::gui::CGUITTFont* f, const std::wstring& texto, int ancho) {
@@ -1656,9 +1816,45 @@ bool SobrePanelCarta(int x, int y) {
 bool Rueda(float delta, int x, int y) {
 	if(!panel_aplicado || !P.code || !P.caja.isPointInside({ x, y }))
 		return false;
-	const float paso = fTexto ? (float)fTexto->getDimensionustring(irr::core::ustring(L"Ag")).Height * 2.f : 30.f;
-	P.scroll_obj = std::min(std::max(P.scroll_obj - delta * paso, 0.f), P.max_scroll);
+	const float d = std::max(-2.5f, std::min(2.5f, delta));
+	const float lh = P.line_h > 4.f ? P.line_h : 16.f;
+	const float maxStep = P.scroll_view_h > 20.f ? P.scroll_view_h * 0.45f : lh * 4.f;
+	const float paso = std::min(lh * 2.2f, maxStep);
+	P.scroll_obj = std::min(std::max(P.scroll_obj - d * paso, 0.f), P.max_scroll);
 	return true;
+}
+
+bool PanelMouseEvento(const irr::SEvent& ev) {
+	if(!panel_aplicado || !P.code || P.max_scroll <= 0.f || ev.EventType != irr::EET_MOUSE_INPUT_EVENT)
+		return false;
+	auto AplicarDrag = [&](int my) {
+		const float sy0 = (float)P.scroll_track.UpperLeftCorner.Y;
+		const float th = std::max(1.f, (float)P.scroll_track.getHeight());
+		const float total = P.scroll_view_h + P.max_scroll;
+		const float h = std::max(20.f, th * (P.scroll_view_h / std::max(1.f, total)));
+		const float usable = std::max(1.f, th - h);
+		const float frac = std::min(1.f, std::max(0.f, ((float)my - sy0 - h * 0.5f) / usable));
+		P.scroll = P.scroll_obj = frac * P.max_scroll;
+	};
+	const irr::core::vector2di p(ev.MouseInput.X, ev.MouseInput.Y);
+	if(ev.MouseInput.Event == irr::EMIE_LMOUSE_LEFT_UP && P.dragging_scroll) {
+		P.dragging_scroll = false;
+		return true;
+	}
+	if(ev.MouseInput.Event == irr::EMIE_MOUSE_MOVED && P.dragging_scroll) {
+		if(!ev.MouseInput.isLeftPressed()) {
+			P.dragging_scroll = false;
+			return false;
+		}
+		AplicarDrag(p.Y);
+		return true;
+	}
+	if(ev.MouseInput.Event == irr::EMIE_LMOUSE_PRESSED_DOWN && P.scroll_track.isPointInside(p)) {
+		P.dragging_scroll = true;
+		AplicarDrag(p.Y);
+		return true;
+	}
+	return false;
 }
 
 void DrawPanel() {
@@ -1677,12 +1873,16 @@ void DrawPanel() {
 		P.code = code;
 		P.aparecer = 0;
 		P.scroll = P.scroll_obj = 0;
+		P.dragging_scroll = false;
 		P.ancho_wrap = -1;
 	}
 	if(!code)
 		return;
 	P.aparecer = std::min(1.f, P.aparecer + dt / 160.f);
-	P.scroll += (P.scroll_obj - P.scroll) * std::min(1.f, dt / 80.f);
+	if(P.dragging_scroll)
+		P.scroll = P.scroll_obj;
+	else
+		P.scroll += (P.scroll_obj - P.scroll) * std::min(1.f, dt / 80.f);
 	const float a = easeOutCubic(P.aparecer);
 	// caja del panel (en coordenadas base 1024x640)
 	// a la izquierda, centrado en vertical y mas chico (como la columna de botones de la derecha)
@@ -1813,6 +2013,8 @@ void DrawPanel() {
 		P.lineas = Envolver(fTexto, std::wstring(txt.data(), txt.size()), rt.getWidth());
 	}
 	const int lh = (int)(fTexto->getDimensionustring(irr::core::ustring(L"Ag")).Height * 1.08f);
+	P.line_h = (float)std::max(lh, 10);
+	P.scroll_view_h = (float)rt.getHeight();
 	const float total = (float)(lh * P.lineas.size());
 	P.max_scroll = std::max(0.f, total - rt.getHeight());
 	P.scroll_obj = std::min(P.scroll_obj, P.max_scroll);
@@ -1824,13 +2026,24 @@ void DrawPanel() {
 		}
 		y += lh;
 	}
-	// barra de desplazamiento fina
+	// barra de desplazamiento interactiva (clic/arrastre con mouse)
 	if(P.max_scroll > 0) {
 		const float sx = X1 - W * 0.045f, sy0 = (float)rt.UpperLeftCorner.Y, sy1 = (float)rt.LowerRightCorner.Y;
-		Linea(sx, sy0, sx, sy1, 2, SColor((irr::u32)(70 * a), 200, 205, 215));
-		const float frac = rt.getHeight() / total, h = (sy1 - sy0) * frac;
-		const float pos = sy0 + (sy1 - sy0 - h) * (P.scroll / P.max_scroll);
-		Linea(sx - 1, pos, sx - 1, pos + h, 4, SColor((irr::u32)(220 * a), 225, 228, 235));
+		const float pad = std::max(6.f, W * 0.035f);
+		P.scroll_track = irr::core::recti((int)(sx - pad), (int)sy0, (int)(sx + pad), (int)sy1);
+		const auto mpos = g->device->getCursorControl()->getPosition();
+		const bool sbHov = P.dragging_scroll || P.scroll_track.isPointInside(mpos);
+		const float halfW = sbHov ? std::max(2.5f, g->Scale(2.5f)) : std::max(1.5f, g->Scale(1.5f));
+		const float th = sy1 - sy0;
+		const float h = std::max(20.f, th * (rt.getHeight() / std::max(1.f, total)));
+		const float pos = sy0 + (th - h) * (P.scroll / P.max_scroll);
+		RectV(sx - halfW, sy0, sx + halfW, sy1, SColor((irr::u32)((sbHov ? 95 : 60) * a), 185, 195, 215), SColor((irr::u32)((sbHov ? 95 : 60) * a), 185, 195, 215));
+		RectV(sx - halfW, pos, sx + halfW, pos + h,
+			  sbHov ? SColor((irr::u32)(245 * a), 248, 212, 104) : SColor((irr::u32)(220 * a), 232, 192, 92),
+			  sbHov ? SColor((irr::u32)(245 * a), 214, 166, 56) : SColor((irr::u32)(220 * a), 192, 148, 52));
+	} else {
+		P.scroll_track = irr::core::recti(0, 0, 0, 0);
+		P.dragging_scroll = false;
 	}
 	// ---- codigo chiquito abajo
 	{
@@ -1855,6 +2068,9 @@ void DrawHUD() {
 	DibujarSelectores();
 	DibujarCartel(dt);
 	DibujarManos(dt);
+	if(mainGame->is_building)
+		DrawDeckOverlay();
+	DrawServerOverlay();
 	if(_wgetenv(L"FINO_VER_MANOS")) { // prueba: repite el choque (piedra contra tijera)
 		static float tt = 0;
 		tt = std::fmod(tt + dt * 0.06f, 80.f);
@@ -2014,6 +2230,8 @@ bool AtaqueOffset(const ClientCard* pcard, float* x, float* y, float* z) {
 #include "fino_peligros.inc"
 #include "fino_principios.inc"
 #include "fino_mensajes.inc"
+#include "fino_deck.inc"
+#include "fino_servers.inc"
 
 }
 }

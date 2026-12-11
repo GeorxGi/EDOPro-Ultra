@@ -14,6 +14,7 @@
 #include "single_mode.h"
 #include "client_card.h"
 #include "fmt.h"
+#include "fino_fx.h"
 
 namespace ygo {
 
@@ -89,9 +90,11 @@ void DeckBuilder::Initialize(bool refresh) {
 	prev_deck = mainGame->cbDBDecks->getSelected();
 	prev_operation = 0;
 	mainGame->SetMessageWindow();
+	fino::DeckInit();
 	mainGame->device->setEventReceiver(this);
 }
 void DeckBuilder::Terminate(bool showmenu) {
+	fino::DeckEnd();
 	mainGame->is_building = false;
 	mainGame->is_siding = false;
 	if(showmenu) {
@@ -152,7 +155,189 @@ void DeckBuilder::ExportDeckToClipboard(bool plain_text) {
 	}
 	mainGame->PopupElement(mainGame->wACMessage, 20);
 }
+bool DeckBuilder::QuickAddCard(uint32_t code, bool to_side) {
+	if(!code)
+		return false;
+	auto pointer = gDataManager->GetCardData(code);
+	if(!pointer || (!gGameConfig->ignoreDeckContents && !check_limit(pointer)))
+		return false;
+	if(to_side)
+		return push_side(pointer, -1, gGameConfig->ignoreDeckContents);
+	if(!push_main(pointer, -1, gGameConfig->ignoreDeckContents) && !push_extra(pointer, -1, gGameConfig->ignoreDeckContents))
+		return push_side(pointer, -1, gGameConfig->ignoreDeckContents);
+	return true;
+}
+void DeckBuilder::TriggerButton(int button_id) {
+	fino::SonidoMomento("clic");
+	switch(button_id) {
+	case BUTTON_HAND_TEST_SETTINGS:
+		mainGame->PopupElement(mainGame->wHandTest);
+		break;
+	case BUTTON_HAND_TEST: {
+		Terminate(false);
+		SingleMode::DuelOptions options("hand-test-mode");
+		options.handTestNoOpponent = mainGame->chkHandTestNoOpponent->isChecked();
+		try {
+			options.startingDrawCount = std::stoi(mainGame->ebHandTestStartHand->getText());
+		} catch(...) {}
+		switch(mainGame->cbHandTestDuelRule->getSelected()) {
+		case 0: options.duelFlags = DUEL_MODE_MR1; break;
+		case 1: options.duelFlags = DUEL_MODE_MR2; break;
+		case 2: options.duelFlags = DUEL_MODE_MR3; break;
+		case 3: options.duelFlags = DUEL_MODE_MR4; break;
+		case 4: options.duelFlags = DUEL_MODE_MR5; break;
+		case 5: options.duelFlags = DUEL_MODE_SPEED; break;
+		case 6: options.duelFlags = DUEL_MODE_RUSH; break;
+		case 7: options.duelFlags = DUEL_MODE_GOAT; break;
+		}
+		options.duelFlags |= mainGame->chkHandTestNoShuffle->isChecked() ? DUEL_PSEUDO_SHUFFLE : 0;
+		SingleMode::singleSignal.SetNoWait(false);
+		SingleMode::StartPlay(std::move(options));
+		break;
+	}
+	case BUTTON_DECK_YDKE_MANAGE:
+		mainGame->PopupElement(mainGame->wYdkeManage);
+		break;
+	case BUTTON_CLEAR_DECK:
+		if(gGameConfig->confirm_clear_deck) {
+			std::lock_guard<epro::mutex> lock(mainGame->gMutex);
+			mainGame->stQMessage->setText(epro::format(L"{}", gDataManager->GetSysString(2004)).data());
+			mainGame->PopupElement(mainGame->wQuery);
+			prev_operation = BUTTON_CLEAR_DECK;
+			break;
+		}
+		ClearDeck();
+		break;
+	case BUTTON_SORT_DECK:
+		std::sort(current_deck.main.begin(), current_deck.main.end(), DataManager::deck_sort_lv);
+		std::sort(current_deck.extra.begin(), current_deck.extra.end(), DataManager::deck_sort_lv);
+		std::sort(current_deck.side.begin(), current_deck.side.end(), DataManager::deck_sort_lv);
+		break;
+	case BUTTON_SHUFFLE_DECK:
+		std::shuffle(current_deck.main.begin(), current_deck.main.end(), Utils::GetRandomNumberGenerator());
+		break;
+	case BUTTON_SAVE_DECK: {
+		int sel = mainGame->cbDBDecks->getSelected();
+		if(sel >= 0 && DeckManager::SaveDeck(Utils::ToPathString(mainGame->cbDBDecks->getItem(sel)), current_deck)) {
+			mainGame->stACMessage->setText(gDataManager->GetSysString(1335).data());
+			mainGame->PopupElement(mainGame->wACMessage, 20);
+		}
+		break;
+	}
+	case BUTTON_SAVE_DECK_AS: {
+		epro::wstringview dname(mainGame->ebDeckname->getText());
+		if(dname.empty()) break;
+		int sel = -1;
+		const auto upper = Utils::ToUpperNoAccents<std::wstring>({ dname.data(), dname.size() });
+		for(irr::u32 i = 0; i < mainGame->cbDBDecks->getItemCount(); ++i) {
+			if(Utils::EqualIgnoreCaseFirst<epro::wstringview>(upper, mainGame->cbDBDecks->getItem(i))) {
+				sel = i;
+				break;
+			}
+		}
+		if(sel >= 0) {
+			mainGame->stACMessage->setText(gDataManager->GetSysString(1339).data());
+			mainGame->PopupElement(mainGame->wACMessage, 40);
+			break;
+		}
+		mainGame->cbDBDecks->addItem(dname.data());
+		mainGame->cbDBDecks->setSelected(mainGame->cbDBDecks->getItemCount() - 1);
+		if(DeckManager::SaveDeck(Utils::ToPathString(dname), current_deck)) {
+			mainGame->stACMessage->setText(gDataManager->GetSysString(1335).data());
+			mainGame->PopupElement(mainGame->wACMessage, 20);
+		}
+		break;
+	}
+	case BUTTON_DELETE_DECK: {
+		int sel = mainGame->cbDBDecks->getSelected();
+		if(sel == -1) break;
+		std::lock_guard<epro::mutex> lock(mainGame->gMutex);
+		mainGame->stQMessage->setText(epro::format(L"{}\n{}", mainGame->cbDBDecks->getItem(sel), gDataManager->GetSysString(1337)).data());
+		mainGame->PopupElement(mainGame->wQuery);
+		prev_operation = BUTTON_DELETE_DECK;
+		break;
+	}
+	case BUTTON_RENAME_DECK: {
+		int sel = mainGame->cbDBDecks->getSelected();
+		const wchar_t* dname = mainGame->ebDeckname->getText();
+		if(sel == -1 || *dname == 0 || !wcscmp(dname, mainGame->cbDBDecks->getItem(sel))) break;
+		for(int i = 0; i < static_cast<int>(mainGame->cbDBDecks->getItemCount()); ++i) {
+			if(i == sel) continue;
+			if(!wcscmp(dname, mainGame->cbDBDecks->getItem(i))) {
+				mainGame->stACMessage->setText(gDataManager->GetSysString(1339).data());
+				mainGame->PopupElement(mainGame->wACMessage, 30);
+				return;
+			}
+		}
+		if(DeckManager::RenameDeck(Utils::ToPathString(mainGame->cbDBDecks->getItem(sel)), Utils::ToPathString(dname))) {
+			mainGame->cbDBDecks->removeItem(sel);
+			mainGame->cbDBDecks->setSelected(mainGame->cbDBDecks->addItem(dname));
+		} else {
+			mainGame->stACMessage->setText(gDataManager->GetSysString(1364).data());
+			mainGame->PopupElement(mainGame->wACMessage, 30);
+		}
+		break;
+	}
+	case BUTTON_EFFECT_FILTER:
+		mainGame->PopupElement(mainGame->wCategories);
+		break;
+	case BUTTON_MARKS_FILTER:
+		mainGame->PopupElement(mainGame->wLinkMarks);
+		break;
+	case BUTTON_CLEAR_FILTER:
+		ClearSearch();
+		break;
+	case BUTTON_SIDE_RELOAD:
+		SetCurrentDeck(gdeckManager->pre_deck);
+		break;
+	case BUTTON_SIDE_OK: {
+		// Temporarily show btnSideOK to dispatch through OnEvent cleanly
+		bool wasVis = mainGame->btnSideOK->isVisible();
+		mainGame->btnSideOK->setVisible(true);
+		irr::SEvent e{};
+		e.EventType = irr::EET_GUI_EVENT;
+		e.GUIEvent.Caller = mainGame->btnSideOK;
+		e.GUIEvent.EventType = irr::gui::EGET_BUTTON_CLICKED;
+		OnEvent(e);
+		mainGame->btnSideOK->setVisible(wasVis);
+		break;
+	}
+	default:
+		break;
+	}
+}
 bool DeckBuilder::OnEvent(const irr::SEvent& event) {
+	if(event.EventType == irr::EET_KEY_INPUT_EVENT && event.KeyInput.PressedDown && event.KeyInput.Key == irr::KEY_ESCAPE) {
+		if(fino::DeckEscape())
+			return true;
+		if(mainGame->wCategories && mainGame->wCategories->isVisible()) {
+			mainGame->HideElement(mainGame->wCategories);
+			return true;
+		}
+		if(mainGame->wLinkMarks && mainGame->wLinkMarks->isVisible()) {
+			mainGame->HideElement(mainGame->wLinkMarks);
+			return true;
+		}
+		if(mainGame->wHandTest && mainGame->wHandTest->isVisible()) {
+			mainGame->HideElement(mainGame->wHandTest);
+			return true;
+		}
+		if(mainGame->wYdkeManage && mainGame->wYdkeManage->isVisible()) {
+			mainGame->HideElement(mainGame->wYdkeManage);
+			return true;
+		}
+		if(mainGame->wQuery && mainGame->wQuery->isVisible()) {
+			mainGame->HideElement(mainGame->wQuery);
+			return true;
+		}
+		if(!mainGame->is_siding) {
+			Terminate();
+			return true;
+		}
+		return true;
+	}
+	if(fino::DeckEvent(event))
+		return true;
 	bool stopPropagation = false;
 	if(mainGame->dField.OnCommonEvent(event, stopPropagation))
 		return stopPropagation;
@@ -348,6 +533,7 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 					if(mainGame->chkCategory[i]->isChecked())
 						filter_effect |= filter;
 				mainGame->HideElement(mainGame->wCategories);
+				StartFilter(true);
 				break;
 			}
 			case BUTTON_SIDE_OK: {
@@ -488,14 +674,29 @@ bool DeckBuilder::OnEvent(const irr::SEvent& event) {
 			};
 			switch (id) {
 			case EDITBOX_ATTACK:
-			case EDITBOX_DEFENSE:
+			case EDITBOX_DEFENSE: {
+				std::wstring filter = caller->getText();
+				if(!filter.empty() && mainGame->cbCardType->getSelected() != 1) {
+					mainGame->cbCardType->setSelected(1);
+					mainGame->ReloadCBCardType2();
+				}
+				StartFilter(true);
+				break;
+			}
 			case EDITBOX_KEYWORD: {
-				StartFilterIfLongerThan(2);
+				std::wstring filter = caller->getText();
+				if(filter.empty() || filter.size() > 2)
+					StartFilter();
 				break;
 			}
 			case EDITBOX_STAR:
 			case EDITBOX_SCALE: {
-				StartFilter();
+				std::wstring filter = caller->getText();
+				if(!filter.empty() && mainGame->cbCardType->getSelected() != 1) {
+					mainGame->cbCardType->setSelected(1);
+					mainGame->ReloadCBCardType2();
+				}
+				StartFilter(true);
 				break;
 			}
 			case EDITBOX_DECK_NAME: {
@@ -910,97 +1111,13 @@ void DeckBuilder::GetHoveredCard() {
 	auto relative_mouse_pos = mainGame->Resize(mouse_pos.X, mouse_pos.Y, true);
 	auto x = relative_mouse_pos.X;
 	auto y = relative_mouse_pos.Y;
-	const irr::core::recti searchResultRect{ 810, 165, 995, 626 };
 	auto pre_code = hovered_code;
 	hovered_seq = -1;
 	hovered_pos = 0;
 	hovered_code = 0;
 	is_lastcard = 0;
 
-	auto UpdateHoverCode = [&]() {
-		if(searchResultRect.isPointInside(relative_mouse_pos)) {
-			hovered_pos = 4;
-			if(results.empty())
-				return;
-			const int offset = (mainGame->scrFilter->getPos() % DECK_SEARCH_SCROLL_STEP) * -1.f * 0.65f;
-			auto seq = (y - 165 - offset) / 66;
-			int pos = (mainGame->scrFilter->getPos() / DECK_SEARCH_SCROLL_STEP) + seq;
-
-			if(pos >= static_cast<int>(results.size()))
-				return;
-
-			hovered_seq = seq;
-			hovered_code = results[pos]->code;
-			return;
-		}
-
-		if(x < 314 || x > 794)
-			return;
-
-		if(y >= 164 && y <= 435) {
-			constexpr auto DECK_LIST_VERTICAL_SPACING = 4;
-			hovered_pos = 1;
-			int pile_size = static_cast<int>(current_deck.main.size());
-			if(pile_size == 0)
-				return;
-			int cards_per_row = 10;
-			bool last_row_not_full = false;
-			if(current_deck.main.size() > 40) {
-				auto res = div(pile_size + 3, 4);
-				cards_per_row = res.quot;
-				last_row_not_full = res.rem != 3;
-			}
-			int y_index = (y - 164) / (CARD_THUMB_HEIGHT + DECK_LIST_VERTICAL_SPACING);
-			int x_index = cards_per_row - 1;
-			if(x < 750)
-				x_index = ((x - 314) * x_index) / 436;
-			auto seq = y_index * cards_per_row + x_index;
-			if(seq >= pile_size) {
-				if(!last_row_not_full)
-					return;
-				const float dx = 436.0f / (cards_per_row - 1);
-				auto a = ((pile_size % cards_per_row) - 1) * dx + CARD_THUMB_WIDTH;
-				if((x - 314) >= a)
-					return;
-				seq = y_index * cards_per_row + ((pile_size % cards_per_row) - 1);
-			}
-			hovered_seq = seq;
-			hovered_code = current_deck.main[hovered_seq]->code;
-			return;
-		}
-		if(y >= 466 && y <= 530) {
-			hovered_pos = 2;
-			int pile_size = static_cast<int>(current_deck.extra.size());
-			if(pile_size == 0)
-				return;
-			int cards_per_row = std::max(10, pile_size);
-			auto seq = cards_per_row - 1;
-			if(x < 750)
-				seq = ((x - 314) * seq) / 436;
-			if(seq >= pile_size)
-				return;
-			hovered_seq = seq;
-			hovered_code = current_deck.extra[hovered_seq]->code;
-			is_lastcard = x >= 772;
-			return;
-		}
-		if(y >= 564 && y <= 628) {
-			hovered_pos = 3;
-			int pile_size = static_cast<int>(current_deck.side.size());
-			if(pile_size == 0)
-				return;
-			int cards_per_row = std::max(10, pile_size);
-			auto seq = cards_per_row - 1;
-			if(x < 750)
-				seq = ((x - 314) * seq) / 436;
-			if(seq >= pile_size)
-				return;
-			hovered_seq = seq;
-			hovered_code = current_deck.side[hovered_seq]->code;
-			is_lastcard = x >= 772;
-		}
-	};
-	UpdateHoverCode();
+	fino::DeckHitTest(x, y, hovered_pos, hovered_seq, hovered_code, is_lastcard);
 	if(is_draging) {
 		dragx = mouse_pos.X;
 		dragy = mouse_pos.Y;
@@ -1054,6 +1171,7 @@ void DeckBuilder::StartFilter(bool force_refresh) {
 	GetHoveredCard();
 }
 void DeckBuilder::FilterCards(bool force_refresh) {
+	fino::DeckResetScroll();
 	results.clear();
 	std::vector<std::wstring> searchterms;
 	if(wcslen(mainGame->ebCardName->getText())) {

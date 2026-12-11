@@ -4,9 +4,10 @@
 // EDOPro Fino: efectos visuales extra (solo cliente, no toca reglas ni red).
 #include <cstdint>
 #include <cstddef>
+#include <string>
 #include <vector>
 
-namespace irr { struct SEvent; namespace video { struct S3DVertex; class ITexture; } }
+namespace irr { struct SEvent; namespace core { template<class T> class rect; typedef rect<int32_t> recti; } namespace video { struct S3DVertex; class ITexture; } }
 namespace ygo {
 class ClientCard;
 namespace fino {
@@ -109,6 +110,19 @@ int StartAttack(ClientCard* atacante, ClientCard* objetivo, float xd, float yd);
 bool AtaqueOffset(const ClientCard* pcard, float* x, float* y, float* z);
 // altura extra de la carta durante el arco (0 si no tiene)
 float ArcoAltura(const ClientCard* pcard, float restante_ms);
+// Editor de Mazos moderno (fino_deck.inc)
+void DeckInit();
+void DeckEnd();
+void DeckResetScroll();
+bool DeckEscape();
+bool DeckHitTest(int rx, int ry, int& out_pos, int& out_seq, uint32_t& out_code, int& out_is_lastcard);
+void DrawModernDeckBuilder();
+void DrawDeckOverlay();
+bool DeckEvent(const irr::SEvent& ev);
+// Buscador de Servidores moderno (fino_servers.inc)
+void DrawServerBrowser();
+void DrawServerOverlay();
+bool ServerEvent(const irr::SEvent& ev);
 
 }
 }

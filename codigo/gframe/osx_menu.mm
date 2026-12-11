@@ -87,3 +87,10 @@ void EDOPRO_SetWindowRect(void* _window, const char* rect_string) {
 	if(frame.size.width && frame.size.height)
 		[Window setFrame : frame display : YES];
 }
+
+float EDOPRO_GetBackingScaleFactor() {
+	@autoreleasepool {
+		CGFloat scale = [[NSScreen mainScreen] backingScaleFactor];
+		return (scale >= 1.0) ? (float)scale : 1.0f;
+	}
+}

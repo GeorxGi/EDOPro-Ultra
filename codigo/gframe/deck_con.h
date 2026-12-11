@@ -59,6 +59,8 @@ public:
 	}
 	void StartFilter(bool force_refresh = false);
 	void RefreshCurrentDeck();
+	bool QuickAddCard(uint32_t code, bool to_side = false);
+	void TriggerButton(int button_id);
 private:
 	void GetHoveredCard();
 	bool FiltersChanged();
