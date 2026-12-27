@@ -1,6 +1,9 @@
 #include "osx_menu.h"
 #include <AvailabilityMacros.h>
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <cmath>
+#include <mutex>
 
 #if !defined(MAC_OS_X_VERSION_10_12) || MAC_OS_X_VERSION_MIN_REQUIRED < MAC_OS_X_VERSION_10_12
 #define NSEventModifierFlagControl NSControlKeyMask
@@ -68,6 +71,7 @@ void EDOPRO_SetupMenuBar(void (*callback)(void)) {
 
 		[NSApp setMainMenu:systemMenuBar];
 	}
+	EDOPRO_InstallScrollHook();
 }
 
 void EDOPRO_ToggleFullScreen() {
@@ -93,4 +97,152 @@ float EDOPRO_GetBackingScaleFactor() {
 		CGFloat scale = [[NSScreen mainScreen] backingScaleFactor];
 		return (scale >= 1.0) ? (float)scale : 1.0f;
 	}
+}
+
+void EDOPRO_SyncCursor(bool wantIBeam) {
+	@autoreleasepool {
+		if(![NSApp isActive])
+			return;
+		NSWindow* win = [NSApp keyWindow];
+		if(!win)
+			return;
+		NSView* view = [win contentView];
+		if(!view)
+			return;
+		NSPoint loc = [win mouseLocationOutsideOfEventStream];
+		NSRect bounds = [view bounds];
+		// Solo tocar el cursor cuando el puntero esta dentro del area de contenido (sin invadir barra de titulo ni bordes de resize)
+		if(!NSPointInRect(loc, NSInsetRect(bounds, 4.0, 4.0)))
+			return;
+		NSCursor* target = wantIBeam ? [NSCursor IBeamCursor] : [NSCursor arrowCursor];
+		if([NSCursor currentCursor] != target)
+			[target set];
+	}
+}
+
+void EDOPRO_SetSwapInterval(void* _context, int interval) {
+	@autoreleasepool {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		GLint swap = (interval > 0) ? 1 : 0;
+		NSOpenGLContext* ctx = (NSOpenGLContext*)_context;
+		NSOpenGLContext* cur = [NSOpenGLContext currentContext];
+		if(ctx)
+			[ctx setValues:&swap forParameter:NSOpenGLCPSwapInterval];
+		if(cur && cur != ctx)
+			[cur setValues:&swap forParameter:NSOpenGLCPSwapInterval];
+#pragma clang diagnostic pop
+	}
+}
+
+double EDOPRO_GetDisplayRefreshRate(void* _window) {
+	@autoreleasepool {
+		NSWindow* win = (NSWindow*)_window;
+		if(!win)
+			win = [NSApp mainWindow] ? [NSApp mainWindow] : [NSApp keyWindow];
+		NSScreen* scr = (win && [win screen]) ? [win screen] : [NSScreen mainScreen];
+		if(!scr)
+			return 60.0;
+
+		double hz = 0.0;
+		if(@available(macOS 12.0, *)) {
+			NSInteger maxFps = [scr maximumFramesPerSecond];
+			if(maxFps >= 24 && maxFps <= 480)
+				hz = (double)maxFps;
+		}
+		if(hz <= 0.0) {
+			NSDictionary* desc = [scr deviceDescription];
+			NSNumber* screenNum = desc ? [desc objectForKey:@"NSScreenNumber"] : nil;
+			if(screenNum) {
+				CGDirectDisplayID did = (CGDirectDisplayID)[screenNum unsignedIntValue];
+				CGDisplayModeRef mode = CGDisplayCopyDisplayMode(did);
+				if(mode) {
+					double modeHz = CGDisplayModeGetRefreshRate(mode);
+					CGDisplayModeRelease(mode);
+					if(modeHz >= 24.0 && modeHz <= 480.0)
+						hz = modeHz;
+				}
+			}
+		}
+		return (hz >= 24.0 && hz <= 480.0) ? hz : 60.0;
+	}
+}
+
+int EDOPRO_GetWindowVisibilityState(void* _window) {
+	@autoreleasepool {
+		if([NSApp isHidden])
+			return 2;
+		NSWindow* win = (NSWindow*)_window;
+		if(!win)
+			win = [NSApp mainWindow] ? [NSApp mainWindow] : [NSApp keyWindow];
+		if(!win)
+			return 0;
+		if([win isMiniaturized] || ![win isVisible])
+			return 2;
+		if(([win occlusionState] & NSWindowOcclusionStateVisible) == 0)
+			return 2;
+		if(![NSApp isActive])
+			return 1;
+		return 0;
+	}
+}
+
+namespace {
+std::mutex g_scrollMutex;
+float g_horizPreciseAccum = 0.0f;
+float g_horizDiscreteAccum = 0.0f;
+bool g_lastScrollHorizontal = false;
+bool g_lastScrollPrecise = false;
+
+typedef NSEvent* (*NextEventIMP)(id, SEL, NSEventMask, NSDate*, NSRunLoopMode, BOOL);
+NextEventIMP g_origNextEventIMP = nullptr;
+
+NSEvent* EDOPRO_NextEventMatchingMask(id self, SEL _cmd, NSEventMask mask, NSDate* expiration, NSRunLoopMode mode, BOOL dequeue) {
+	NSEvent* ev = g_origNextEventIMP ? g_origNextEventIMP(self, _cmd, mask, expiration, mode, dequeue) : nil;
+	if(dequeue && ev && [ev type] == NSEventTypeScrollWheel) {
+		const BOOL precise = [ev hasPreciseScrollingDeltas];
+		const double dx = precise ? ([ev scrollingDeltaX] / 24.0) : [ev scrollingDeltaX];
+		const double dy = precise ? ([ev scrollingDeltaY] / 24.0) : [ev scrollingDeltaY];
+		if(dx != 0.0 || dy != 0.0) {
+			std::lock_guard<std::mutex> lock(g_scrollMutex);
+			g_lastScrollPrecise = (precise != NO);
+			g_lastScrollHorizontal = (std::fabs(dx) > std::fabs(dy) * 1.15);
+			if(dx != 0.0) {
+				if(precise)
+					g_horizPreciseAccum += (float)dx;
+				else
+					g_horizDiscreteAccum += (float)dx;
+			}
+		}
+	}
+	return ev;
+}
+} // namespace
+
+void EDOPRO_InstallScrollHook() {
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		Method m = class_getInstanceMethod([NSApplication class], @selector(nextEventMatchingMask:untilDate:inMode:dequeue:));
+		if(m)
+			g_origNextEventIMP = (NextEventIMP)method_setImplementation(m, (IMP)EDOPRO_NextEventMatchingMask);
+	});
+}
+
+void EDOPRO_ConsumeHorizontalScroll(float& preciseDelta, float& discreteDelta) {
+	EDOPRO_InstallScrollHook();
+	std::lock_guard<std::mutex> lock(g_scrollMutex);
+	preciseDelta = g_horizPreciseAccum;
+	discreteDelta = g_horizDiscreteAccum;
+	g_horizPreciseAccum = 0.0f;
+	g_horizDiscreteAccum = 0.0f;
+}
+
+bool EDOPRO_LastScrollWasHorizontal() {
+	std::lock_guard<std::mutex> lock(g_scrollMutex);
+	return g_lastScrollHorizontal;
+}
+
+bool EDOPRO_LastScrollWasPrecise() {
+	std::lock_guard<std::mutex> lock(g_scrollMutex);
+	return g_lastScrollPrecise;
 }

@@ -3,7 +3,7 @@
 #include "common.h"
 #include "client_card.h"
 #include "fmt.h"
-#include "fino_fx.h"
+#include "fino/fino_fx.h"
 
 namespace ygo {
 

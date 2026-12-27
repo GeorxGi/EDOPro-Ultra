@@ -28,7 +28,7 @@
 #include "address.h"
 #include "fmt.h"
 #include "localtime.h"
-#include "fino_fx.h"
+#include "fino/fino_fx.h"
 
 namespace ygo {
 
@@ -92,7 +92,13 @@ static void LoadReplay() {
 	ReplayMode::StartReplay(start_turn, (mainGame->chkYrp->isChecked() || replay.IsOldReplayMode()));
 }
 bool MenuHandler::OnEvent(const irr::SEvent& event) {
+	if(fino::SettingsEvent(event))
+		return true;
+	if(fino::FileSaveEvent(event))
+		return true;
 	if(fino::ServerEvent(event))
+		return true;
+	if(fino::MainMenuEvent(event))
 		return true;
 	bool stopPropagation = false;
 	if(mainGame->dField.OnCommonEvent(event, stopPropagation))

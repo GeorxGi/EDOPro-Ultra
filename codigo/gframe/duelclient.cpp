@@ -16,7 +16,7 @@
 #include "game_config.h"
 #include <irrlicht.h>
 #include "duelclient.h"
-#include "fino_fx.h"
+#include "fino/fino_fx.h"
 #include "client_card.h"
 #include "materials.h"
 #include "image_manager.h"
@@ -1646,6 +1646,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 			/*duel_rule = */BufferIO::Read<uint8_t>(pbuf);
 		auto lock = LockIf();
 		mainGame->wPhase->setVisible(true);
+		fino::LogLimpiar();
 		if(!mainGame->dInfo.isCatchingUp) {
 			mainGame->showcardcode = 11;
 			mainGame->showcarddif = 30;
@@ -2947,9 +2948,10 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 	}
 	case MSG_NEW_TURN: {
 		Play(SoundManager::SFX::NEXT_TURN);
-		/*const auto player = */mainGame->LocalPlayer(BufferIO::Read<uint8_t>(pbuf));
+		const auto fino_tp = mainGame->LocalPlayer(BufferIO::Read<uint8_t>(pbuf));
 		auto lock = LockIf();
 		mainGame->dInfo.turn++;
+		fino::LogTurno(mainGame->dInfo.turn, fino_tp);
 		if(!mainGame->dInfo.isReplay && !mainGame->dInfo.isSingleMode && mainGame->dInfo.player_type < (mainGame->dInfo.team1 + mainGame->dInfo.team2)) {
 			mainGame->btnLeaveGame->setText(gDataManager->GetSysString(1351).data());
 			mainGame->btnLeaveGame->setVisible(true);
@@ -3055,6 +3057,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 			break;
 		}
 		fino::Fase(phase);
+		fino::LogFase(phase);
 		if(!mainGame->dInfo.isCatchingUp)
 			mainGame->WaitFrameSignal(22, lock);
 		return true;
@@ -3066,6 +3069,8 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		CoreUtils::loc_info current = CoreUtils::ReadLocInfo(pbuf, mainGame->dInfo.compat_mode);
 		current.controler = mainGame->LocalPlayer(current.controler);
 		const auto reason = BufferIO::Read<uint32_t>(pbuf);
+		if(previous.location && current.location && previous.location != current.location && (current.location & (LOCATION_GRAVE | LOCATION_REMOVED | LOCATION_HAND | LOCATION_EXTRA | LOCATION_DECK)))
+			fino::LogCarta(fino::LogTipo::MOVER, current.controler, ((current.location & (LOCATION_GRAVE | LOCATION_REMOVED)) || current.controler == 0) ? code : 0u, previous.location, current.location, reason);
 		const bool fino_sale = (previous.location & LOCATION_ONFIELD) && current.location && !(current.location & (LOCATION_ONFIELD | LOCATION_OVERLAY));
 		if (previous.location != current.location && !(fino_sale && fino::Sonido("sale_campo"))) {
 			if (reason & REASON_DESTROY)
@@ -3273,8 +3278,10 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		{
 			// monstruo boca abajo o magia/trampa colocada: cada uno con su sonido
 			auto fino_p = pbuf;
-			BufferIO::Read<uint32_t>(fino_p);
+			const auto fino_code = BufferIO::Read<uint32_t>(fino_p);
 			const auto fino_li = CoreUtils::ReadLocInfo(fino_p, mainGame->dInfo.compat_mode);
+			const int fino_ctl = mainGame->LocalPlayer(fino_li.controler);
+			fino::LogCarta(fino::LogTipo::COLOCAR, fino_ctl, fino_ctl == 0 ? fino_code : 0u, fino_li.location);
 			if(!fino::Sonido((fino_li.location & LOCATION_MZONE) ? "colocar_monstruo" : "colocar_magia"))
 				Play(SoundManager::SFX::SET);
 		}
@@ -3324,6 +3331,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 			Play(SoundManager::SFX::SUMMON);
 		if(!mainGame->dInfo.isCatchingUp) {
 			std::unique_lock<epro::mutex> lock(mainGame->gMutex);
+			fino::LogCarta(fino::LogTipo::INVOCAR, info.controler, code, 0);
 			event_string = epro::sprintf(gDataManager->GetSysString(1603), gDataManager->GetName(code));
 			if(int frames = fino::StartSummon(mainGame->dField.GetCard(info.controler, info.location, info.sequence), code, fino::Summon::NORMAL)) {
 				mainGame->WaitFrameSignal(frames, lock);
@@ -3351,6 +3359,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 			Play(SoundManager::SFX::SPECIAL_SUMMON);
 		if(!mainGame->dInfo.isCatchingUp) {
 			std::unique_lock<epro::mutex> lock(mainGame->gMutex);
+			fino::LogCarta(fino::LogTipo::INVOCAR, info.controler, code, 1);
 			event_string = epro::sprintf(gDataManager->GetSysString(1605), gDataManager->GetName(code));
 			if(int frames = fino::StartSummon(mainGame->dField.GetCard(info.controler, info.location, info.sequence), code, fino::Summon::SPECIAL)) {
 				mainGame->WaitFrameSignal(frames, lock);
@@ -3380,6 +3389,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		pcard->position = info.position;
 		if(!mainGame->dInfo.isCatchingUp) {
 			std::unique_lock<epro::mutex> lock(mainGame->gMutex);
+			fino::LogCarta(fino::LogTipo::INVOCAR, info.controler, code, 2);
 			event_string = epro::sprintf(gDataManager->GetSysString(1607), gDataManager->GetName(code));
 			if(int fino_fr = fino::Voltear(pcard, POS_FACEDOWN_DEFENSE, info.position)) {
 				mainGame->WaitFrameSignal(fino_fr + 1, lock);
@@ -3427,6 +3437,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 				mainGame->dField.MoveCard(pcard, 10);
 		}
 		fino::AreaActivar(pcard, code);
+		fino::LogCarta(fino::LogTipo::ACTIVAR, cc, code, (uint32_t)mainGame->dField.chains.size() + 1, cl);
 		if(!mainGame->dInfo.isCatchingUp) {
 			const int fino_fr = fino::Activar(pcard, code, (int)mainGame->dField.chains.size() + 1);
 			if(!fino_fr) {
@@ -3524,6 +3535,8 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 	case MSG_CHAIN_DISABLED: {
 		const auto ct = BufferIO::Read<uint8_t>(pbuf);
 		fino::SonidoMomento("negado");
+		if(ct >= 1 && ct <= mainGame->dField.chains.size())
+			fino::LogCarta(fino::LogTipo::NEGAR, mainGame->dField.chains[ct - 1].controler, mainGame->dField.chains[ct - 1].code, ct, mainGame->dInfo.curMsg == MSG_CHAIN_DISABLED ? 1u : 0u);
 		if(!mainGame->dInfo.isCatchingUp) {
 			std::unique_lock<epro::mutex> lock(mainGame->gMutex);
 			if(int fino_fr = fino::Negar(mainGame->dField.chains[ct - 1].chain_card))
@@ -3630,6 +3643,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 			}
 		}
 		event_string = epro::sprintf(gDataManager->GetSysString(1611 + player), count);
+		fino::LogRobo(player, (int)count);
 		return true;
 	}
 	case MSG_DAMAGE: {
@@ -3640,6 +3654,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		int final = mainGame->dInfo.lp[player] - val;
 		if (final < 0)
 			final = 0;
+		fino::LogVida(player, final - mainGame->dInfo.lp[player], final, 0);
 		auto lock = LockIf();
 		if(!mainGame->dInfo.isCatchingUp) {
 			mainGame->lpd = (mainGame->dInfo.lp[player] - final) / 10;
@@ -3662,6 +3677,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		const auto player = mainGame->LocalPlayer(BufferIO::Read<uint8_t>(pbuf));
 		const auto val = BufferIO::Read<uint32_t>(pbuf);
 		const int final = mainGame->dInfo.lp[player] + val;
+		fino::LogVida(player, (int)val, final, 1);
 		auto lock = LockIf();
 		if(!mainGame->dInfo.isCatchingUp) {
 			mainGame->lpd = (mainGame->dInfo.lp[player] - final) / 10;
@@ -3706,6 +3722,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		const auto player = mainGame->LocalPlayer(BufferIO::Read<uint8_t>(pbuf));
 		const auto val = BufferIO::Read<uint32_t>(pbuf);
 		auto lock = LockIf();
+		fino::LogVida(player, (int)val - mainGame->dInfo.lp[player], (int)val, 3);
 		if(!mainGame->dInfo.isCatchingUp) {
 			mainGame->lpd = (mainGame->dInfo.lp[player] - val) / 10;
 			mainGame->lpplayer = player;
@@ -3770,6 +3787,7 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		int final = mainGame->dInfo.lp[player] - cost;
 		if (final < 0)
 			final = 0;
+		fino::LogVida(player, final - mainGame->dInfo.lp[player], final, 2);
 		auto lock = LockIf();
 		if(!mainGame->dInfo.isCatchingUp) {
 			mainGame->lpd = (mainGame->dInfo.lp[player] - final) / 10;
@@ -3842,6 +3860,15 @@ int DuelClient::ClientAnalyze(const uint8_t* msg, uint32_t len) {
 		CoreUtils::loc_info info2 = CoreUtils::ReadLocInfo(pbuf, mainGame->dInfo.compat_mode);
 		const bool is_direct = info2.location == 0;
 		info2.controler = mainGame->LocalPlayer(info2.controler);
+		{
+			uint32_t fino_dc = 0;
+			if(!is_direct) {
+				const auto* dc = mainGame->dField.GetCard(info2.controler, info2.location, info2.sequence);
+				if(dc && ((dc->position & POS_FACEUP) || dc->controler == 0))
+					fino_dc = dc->code;
+			}
+			fino::LogCarta(fino::LogTipo::ATAQUE, info1.controler, mainGame->dField.attacker->code, fino_dc, is_direct ? 1u : 0u);
+		}
 		std::unique_lock<epro::mutex> lock(mainGame->gMutex);
 		float sy;
 		float xa = mainGame->dField.attacker->curPos.X;

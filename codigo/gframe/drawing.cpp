@@ -1,7 +1,7 @@
 #include "game_config.h"
 #include <irrlicht.h>
 #include "game.h"
-#include "fino_fx.h"
+#include "fino/fino_fx.h"
 #include "materials.h"
 #include "client_card.h"
 #include "deck_manager.h"
@@ -369,14 +369,13 @@ void Game::DrawCard(ClientCard* pcard) {
 		return;
 	matManager.mCard.AmbientColor = 0xffffffff;
 	matManager.mCard.DiffuseColor = ((int)std::round(pcard->curAlpha) << 24) | 0xffffff;
+	irr::core::matrix4 fino_m = pcard->mTransform;
 	{
 		float fx, fy, fz;
 		if(fino::AtaqueOffset(pcard, &fx, &fy, &fz)) {
-			irr::core::matrix4 fino_m = pcard->mTransform;
 			fino_m.setTranslation(fino_m.getTranslation() + irr::core::vector3df(fx, fy, fz));
 			driver->setTransform(irr::video::ETS_WORLD, fino_m);
 		} else {
-			irr::core::matrix4 fino_m = pcard->mTransform;
 			fino::InclinarMano(pcard, fino_m.pointer());
 			fino::DeformarCarta(pcard, fino_m.pointer());
 			driver->setTransform(irr::video::ETS_WORLD, fino_m);
@@ -384,19 +383,23 @@ void Game::DrawCard(ClientCard* pcard) {
 	}
 	auto m22 = pcard->mTransform(2, 2);
 	if(m22 > -0.99 || pcard->is_moving) {
-		matManager.mCard.setTexture(0, imageManager.GetTextureCard(pcard->code, imgType::ART));
-		driver->setMaterial(matManager.mCard);
-		driver->drawVertexPrimitiveList(matManager.vCardFront, 4, matManager.iRectangle, 2);
+		auto* frontTex = imageManager.GetTextureCard(pcard->code, imgType::ART);
+		if(!fino::DrawFieldCard(pcard, frontTex, true, fino_m.pointer())) {
+			matManager.mCard.setTexture(0, frontTex);
+			driver->setMaterial(matManager.mCard);
+			driver->drawVertexPrimitiveList(matManager.vCardFront, 4, matManager.iRectangle, 2);
+		}
 	}
 	if(m22 < 0.99 || pcard->is_moving) {
-		auto txt = imageManager.GetTextureCard(pcard->cover, imgType::COVER);
-		if(txt == imageManager.tCover[0]) {
-			matManager.mCard.setTexture(0, imageManager.tCover[pcard->controler]);
-		} else {
-			matManager.mCard.setTexture(0, imageManager.GetTextureCard(pcard->cover, imgType::COVER));
+		auto* backTex = imageManager.GetTextureCard(pcard->cover, imgType::COVER);
+		if(backTex == imageManager.tCover[0]) {
+			backTex = imageManager.tCover[pcard->controler];
 		}
-		driver->setMaterial(matManager.mCard);
-		driver->drawVertexPrimitiveList(matManager.vCardBack, 4, matManager.iRectangle, 2);
+		if(!fino::DrawFieldCard(pcard, backTex, false, fino_m.pointer())) {
+			matManager.mCard.setTexture(0, backTex);
+			driver->setMaterial(matManager.mCard);
+			driver->drawVertexPrimitiveList(matManager.vCardBack, 4, matManager.iRectangle, 2);
+		}
 	}
 	if(pcard->is_selectable && (pcard->location & 0xe)) {
 		irr::video::SColor outline_color = skin::DUELFIELD_SELECTABLE_CARD_OUTLINE_VAL;
@@ -1043,6 +1046,9 @@ void Game::DrawSpec() {
 										   0xffff4040, 0xff40ff40, 0xff4040ff, 0xff40ffff, 0xffff40ff, 0xffffff40, 0xffffffff, 0xff808080, 0xff404040};
 		if(chatTiming[i] > 0.0f) {
 			chatTiming[i] -= (float)delta_time * 60.0f / 1000.0f;
+			// En duelo los mensajes se muestran en el Chat flotante Glassmorphism estilo LoL
+			if(dInfo.isInDuel)
+				continue;
 			if(dInfo.isStarted && i >= 5)
 				continue;
 			if(!showChat && i > 2)

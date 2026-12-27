@@ -23,6 +23,7 @@ namespace GUIUtils {
 
 std::shared_ptr<irr::IrrlichtDevice> CreateDevice(GameConfig* configs);
 void ChangeCursor(std::shared_ptr<irr::IrrlichtDevice>& device, /*irr::gui::ECURSOR_ICON*/ int icon);
+void SyncCursor(std::shared_ptr<irr::IrrlichtDevice>& device, bool wantIBeam);
 bool TakeScreenshot(std::shared_ptr<irr::IrrlichtDevice>& device);
 void ToggleFullscreen(std::shared_ptr<irr::IrrlichtDevice>& device, bool& fullscreen);
 void ShowErrorWindow(epro::stringview context, epro::stringview message);

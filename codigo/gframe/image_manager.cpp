@@ -391,6 +391,16 @@ void ImageManager::ClearTexture(bool resize) {
 				driver->removeTexture(tit.second.tex);
 		m.clear();
 	}
+	for(auto& it : g_imgCache) {
+		if(it.second)
+			it.second->drop();
+	}
+	g_imgCache.clear();
+	for(auto& it : g_txrCache) {
+		if(it.second)
+			driver->removeTexture(it.second);
+	}
+	g_txrCache.clear();
 }
 irr::video::ITexture* ImageManager::TexturaBaja(uint32_t code, int index, int size_index) {
 	if(index < 0 || index > 2)
@@ -1046,8 +1056,12 @@ irr::video::ITexture* ImageManager::guiScalingResizeCached(irr::video::ITexture*
 		return scaled;
 
 	// Try to find the texture converted to an image in the cache.
-	// If the image was not found, try to extract it from the texture.
+	// If the image was not found (or its dimensions changed after resize), re-extract it.
 	irr::video::IImage* srcimg = g_imgCache[origname];
+	if(srcimg && srcimg->getDimension() != src->getSize()) {
+		srcimg->drop();
+		srcimg = nullptr;
+	}
 	if(!srcimg) {
 		srcimg = driver->createImageFromData(src->getColorFormat(),
 											 src->getSize(), src->lock(), false);

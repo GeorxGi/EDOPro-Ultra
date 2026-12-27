@@ -751,7 +751,7 @@ void ClientField::GetChainDrawCoordinates(uint8_t controler, uint8_t location, u
 	t->X = (loc[0].Pos.X + loc[1].Pos.X) / 2;
 	t->Y = (loc[0].Pos.Y + loc[2].Pos.Y) / 2;
 }
-static void getCardScreenCoordinates(ClientCard* pcard) {
+irr::core::recti ClientField::GetHandCardScreenRect(ClientCard* pcard) {
 	irr::core::matrix4 trans = mainGame->camera->getProjectionMatrix();
 	trans *= mainGame->camera->getViewMatrix();
 	trans *= pcard->mTransform;
@@ -772,17 +772,49 @@ static void getCardScreenCoordinates(ClientCard* pcard) {
 	};
 
 	const auto& frontmat = (pcard->code && (!mainGame->dInfo.isReplay || !gGameConfig->hideHandsInReplays || pcard->is_public || pcard->is_hovered)) ? matManager.vCardFront : matManager.vCardBack;
-	const auto upperleft = transform(frontmat[0].Pos);
-	const auto lowerright = transform(frontmat[3].Pos);
-	auto& collision = pcard->hand_collision;
-	collision = { upperleft, lowerright };
-	if(!collision.isValid())
-		collision.repair();
+	const auto p0 = transform(frontmat[0].Pos);
+	const auto p1 = transform(frontmat[1].Pos);
+	const auto p2 = transform(frontmat[2].Pos);
+	const auto p3 = transform(frontmat[3].Pos);
+	const irr::s32 minX = std::min(std::min(p0.X, p1.X), std::min(p2.X, p3.X));
+	const irr::s32 maxX = std::max(std::max(p0.X, p1.X), std::max(p2.X, p3.X));
+	const irr::s32 minY = std::min(std::min(p0.Y, p1.Y), std::min(p2.Y, p3.Y));
+	const irr::s32 maxY = std::max(std::max(p0.Y, p1.Y), std::max(p2.Y, p3.Y));
+	return { minX, minY, maxX, maxY };
+}
+irr::core::recti ClientField::GetHandCardHitbox(ClientCard* pcard) {
+	irr::core::recti rect = pcard->hand_collision;
+	if(pcard->is_hovered) {
+		const irr::core::recti lifted = GetHandCardScreenRect(pcard);
+		if(lifted.UpperLeftCorner.X > -5000 && lifted.UpperLeftCorner.Y > -5000) {
+			rect.UpperLeftCorner.X = std::min(rect.UpperLeftCorner.X, lifted.UpperLeftCorner.X);
+			rect.UpperLeftCorner.Y = std::min(rect.UpperLeftCorner.Y, lifted.UpperLeftCorner.Y);
+			rect.LowerRightCorner.X = std::max(rect.LowerRightCorner.X, lifted.LowerRightCorner.X);
+			rect.LowerRightCorner.Y = std::max(rect.LowerRightCorner.Y, lifted.LowerRightCorner.Y);
+		}
+	}
+	return rect;
+}
+static void getCardScreenCoordinates(ClientCard* pcard) {
+	pcard->hand_collision = ClientField::GetHandCardScreenRect(pcard);
 }
 void ClientField::RefreshHandHitboxes() {
 	for(const auto& _hand : hand)
-		for(const auto& pcard : _hand)
-			getCardScreenCoordinates(pcard);
+		for(const auto& pcard : _hand) {
+			if(!pcard->is_hovered) {
+				getCardScreenCoordinates(pcard);
+			} else {
+				const auto saved = pcard->mTransform;
+				pcard->is_hovered = false;
+				irr::core::vector3df t, r;
+				GetCardDrawCoordinates(pcard, &t, &r, false);
+				pcard->is_hovered = true;
+				pcard->mTransform.setTranslation(t);
+				pcard->mTransform.setRotationRadians(r);
+				getCardScreenCoordinates(pcard);
+				pcard->mTransform = saved;
+			}
+		}
 }
 void ClientField::GetCardDrawCoordinates(ClientCard* pcard, irr::core::vector3df* t, irr::core::vector3df* r, bool setTrans) {
 	const int three_columns = mainGame->dInfo.HasFieldFlag(DUEL_3_COLUMNS_FIELD);

@@ -21,6 +21,9 @@ int StartSummon(ClientCard* pcard, uint32_t code, Summon tipo);
 bool HidesCard(const ClientCard* pcard);
 // carta de la mano bajo el raton: se inclina en 3D hacia donde esta el raton (m16 = matriz de mundo 4x4)
 bool InclinarMano(const ClientCard* pcard, float* m16);
+// dibuja una carta del tablero o mano (cara o reverso) usando el shader GPU unificado.
+// devuelve true si se renderizo por shader; false para usar el material fijo clasico.
+bool DrawFieldCard(const ClientCard* pcard, irr::video::ITexture* tex, bool isFront, const float* worldMat16);
 void MoverCarta(ClientCard* pcard, uint32_t movetime);
 void DeformarCarta(const ClientCard* pcard, float* m16);
 void ReiniciarPrincipios();
@@ -64,7 +67,7 @@ bool Barra(const irr::SEvent& ev);
 void DibujarAnimCampo();
 void DibujarAnim2D();
 bool PestanaAbierta(bool duelo);
-// segunda tanda (fino_anim2.inc): devuelven frames a esperar (0 = animacion original)
+// segunda tanda (duel/fino_anim2.inc): devuelven frames a esperar (0 = animacion original)
 int Negar(ClientCard* pcard);
 int Objetivo(ClientCard* pcard);
 int Barajar(int jugador);
@@ -87,7 +90,7 @@ void MarcarZona(const irr::video::S3DVertex* v, int tipo);
 void MarcarCarta(const irr::video::S3DVertex* v, int tipo);
 bool PeligroResaltado(const ClientCard* c);
 bool SonidoDano();
-// efectos escogidos en el Reproductor (fino_efectos.inc)
+// efectos escogidos en el Reproductor (duel/fino_efectos.inc)
 void AreaActivar(ClientCard* pcard, uint32_t code);
 void Destellos(ClientCard* pcard);
 bool DibujarFondoDuelo();
@@ -110,7 +113,7 @@ int StartAttack(ClientCard* atacante, ClientCard* objetivo, float xd, float yd);
 bool AtaqueOffset(const ClientCard* pcard, float* x, float* y, float* z);
 // altura extra de la carta durante el arco (0 si no tiene)
 float ArcoAltura(const ClientCard* pcard, float restante_ms);
-// Editor de Mazos moderno (fino_deck.inc)
+// Editor de Mazos moderno (ui/fino_deck.cpp)
 void DeckInit();
 void DeckEnd();
 void DeckResetScroll();
@@ -119,10 +122,46 @@ bool DeckHitTest(int rx, int ry, int& out_pos, int& out_seq, uint32_t& out_code,
 void DrawModernDeckBuilder();
 void DrawDeckOverlay();
 bool DeckEvent(const irr::SEvent& ev);
-// Buscador de Servidores moderno (fino_servers.inc)
+// Buscador de Servidores moderno (ui/fino_servers.cpp)
 void DrawServerBrowser();
 void DrawServerOverlay();
 bool ServerEvent(const irr::SEvent& ev);
+// Menu Principal moderno (ui/fino_home.cpp)
+bool IsMainMenuActive();
+bool DrawModernMenuBackground();
+void DrawMainMenu();
+bool MainMenuEvent(const irr::SEvent& ev);
+// Menu Global de Ajustes Glassmorphism (ui/fino_settings.cpp)
+void PrepareSettingsWindow();
+void DrawSettingsModal();
+bool SettingsEvent(const irr::SEvent& ev);
+bool IsSettingsOpen();
+// Modal Glassmorphism de Guardar Repeticion / Archivo (ui/fino_menus.cpp)
+void PrepareFileSaveModal();
+void DrawFileSaveModal();
+bool FileSaveEvent(const irr::SEvent& ev);
+bool IsFileSaveOpen();
+// Registro de duelo estilo Master Duel (ui/fino_duel_panels.cpp)
+enum class LogTipo : uint8_t {
+	TURNO,
+	FASE,
+	INVOCAR,
+	COLOCAR,
+	ACTIVAR,
+	NEGAR,
+	ATAQUE,
+	VIDA,
+	MOVER,
+	ROBO,
+	INFO
+};
+void LogLimpiar();
+void LogTurno(int turno, int jugador);
+void LogFase(uint16_t fase);
+void LogCarta(LogTipo tipo, int jugador, uint32_t code, uint32_t p1 = 0, uint32_t p2 = 0, uint32_t p3 = 0);
+void LogVida(int jugador, int delta, int nuevoLP, int modo);
+void LogRobo(int jugador, int cantidad);
+void LogNativo(const wchar_t* texto, int param = 0);
 
 }
 }

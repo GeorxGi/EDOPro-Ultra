@@ -7,7 +7,8 @@
 #include "image_downloader.h"
 #include "config.h"
 #include "game.h"
-#include "fino_fx.h"
+#include "fino/fino_fx.h"
+#include "fino/shaders/fino_shaders.h"
 #include "server_lobby.h"
 #include "sound_manager.h"
 #include "image_manager.h"
@@ -40,6 +41,9 @@
 #include "file_stream.h"
 #include "porting.h"
 #include "fmt.h"
+#if EDOPRO_MACOS
+#include "osx_menu.h"
+#endif
 
 #if EDOPRO_ANDROID || EDOPRO_IOS
 #include "CGUICustomComboBox/CGUICustomComboBox.h"
@@ -2029,7 +2033,24 @@ bool Game::MainLoop() {
 		bool currentlyFullscreen = false;
 		GUIUtils::ToggleFullscreen(device, currentlyFullscreen);
 	}
+	using PacingClock = std::chrono::steady_clock;
+	auto frameStartTime = PacingClock::now();
+	auto nextFrameDeadline = frameStartTime;
+	bool hasPacerDeadline = false;
+	double lastTargetPaceFps = 0.0;
+#if EDOPRO_MACOS
+	double macDisplayHz = 60.0;
+	auto lastDisplayCheck = PacingClock::time_point::min();
+	int lastAppliedSwap = -1;
+	int lastVisState = -1;
+	bool vsyncNeedsSoftCap = false;
+	int vsyncWarmup = 0;
+	PacingClock::time_point vsyncRing[8]{};
+	int vsyncRingCount = 0;
+	int vsyncRingIdx = 0;
+#endif
 	while(!restart && device->run()) {
+		frameStartTime = PacingClock::now();
 		DispatchQueue();
 		if(should_reload_skin) {
 			should_reload_skin = false;
@@ -2137,6 +2158,13 @@ bool Game::MainLoop() {
 			fino::DrawAuras();
 			DrawMisc();
 			smgr->drawAll();
+			{
+				const bool useBloom = gGameConfig->ultra_bloom && gGameConfig->ultra_bloom_intensity > 0;
+				const float bloomInt = useBloom ? (std::max(0, std::min(100, gGameConfig->ultra_bloom_intensity)) / 100.f) : 0.f;
+				const bool useShock = gGameConfig->ultra_duel_vfx && fino::shaders::HasActiveShockwaves();
+				if(useBloom || gGameConfig->ultra_glass_blur || useShock)
+					fino::shaders::ProcessScenePostFX(driver, useBloom, bloomInt, useShock);
+			}
 			driver->setMaterial(irr::video::IdentityMaterial);
 			ClearZBuffer(driver);//Without this, "animations" are drawn behind everything
 			EnableMaterial2D(false);
@@ -2147,6 +2175,8 @@ bool Game::MainLoop() {
 				discord.UpdatePresence(DiscordWrapper::DECK);
 			gSoundManager->PlayBGM(SoundManager::BGM::DECK, gGameConfig->loopMusic);
 			DrawBackImage(imageManager.tBackGround_deck, resized);
+			if(gGameConfig->ultra_glass_blur)
+				fino::shaders::ProcessScenePostFX(driver, false);
 			EnableMaterial2D(true);
 			DrawDeckBd();
 			EnableMaterial2D(false);
@@ -2156,7 +2186,11 @@ bool Game::MainLoop() {
 			else
 				discord.UpdatePresence(DiscordWrapper::MENU);
 			gSoundManager->PlayBGM(SoundManager::BGM::MENU, gGameConfig->loopMusic);
-			DrawBackImage(imageManager.tBackGround_menu, resized);
+			if(!fino::DrawModernMenuBackground()) {
+				DrawBackImage(imageManager.tBackGround_menu, resized);
+				if(gGameConfig->ultra_glass_blur)
+					fino::shaders::ProcessScenePostFX(driver, false);
+			}
 		}
 		if(current_topdown != gGameConfig->topdown_view || current_keep_aspect_ratio != gGameConfig->keep_aspect_ratio) {
 			if(std::exchange(gGameConfig->topdown_view, current_topdown) != gGameConfig->topdown_view)
@@ -2186,16 +2220,35 @@ bool Game::MainLoop() {
 		} else { // bottom right of window with a little padding
 			fpsCounter->setRelativePosition(Resize(1024 - fpsCounterWidth, 620, 1024, 640));
 		}
-		wBtnSettings->setVisible(!(is_building || is_siding || dInfo.isInDuel || open_file || wRoomListPlaceholder->isVisible()));
+		wBtnSettings->setVisible(!(is_building || is_siding || dInfo.isInDuel || open_file || wRoomListPlaceholder->isVisible() || fino::IsMainMenuActive()));
 		EnableMaterial2D(true);
+		fino::DrawMainMenu();
 		fino::DrawPanel();
 		fino::DrawServerBrowser();
+		fino::PrepareSettingsWindow();
+		fino::PrepareFileSaveModal();
 		DrawGUI();
 		DrawSpec();
 		fino::DrawHUD();
 		fino::Draw2D();
+		fino::DrawFileSaveModal();
+		fino::DrawSettingsModal();
 		fino::DevTick();
 		EnableMaterial2D(false);
+		{
+			bool wantIBeam = false;
+			const bool overlayBloq = fino::IsSettingsOpen() || fino::IsFileSaveOpen() || fino::IsMainMenuActive() ||
+									 is_building || (wRoomListPlaceholder && wRoomListPlaceholder->isVisible());
+			if(!overlayBloq && device && env) {
+				const auto mp = device->getCursorControl()->getPosition();
+				if(auto* el = env->getRootGUIElement()->getElementFromPoint(mp)) {
+					if(el->getType() == irr::gui::EGUIET_EDIT_BOX && el->isEnabled() && el->isTrulyVisible() &&
+					   el->getAbsolutePosition().UpperLeftCorner.X > -5000 && !(dInfo.isInDuel && el == ebChatInput))
+						wantIBeam = true;
+				}
+			}
+			GUIUtils::SyncCursor(device, wantIBeam);
+		}
 		if(cardimagetextureloading) {
 			ShowCardInfo(showingcard);
 		}
@@ -2310,22 +2363,6 @@ bool Game::MainLoop() {
 				gClientUpdater->StartUnzipper(Game::UpdateUnzipBar, mainGame);
 			}
 		}
-#if EDOPRO_MACOS
-		// Vsync is a lost cause on MacOS, emulate it by hadrcoding to 60 fps
-		int fpsLimit = gGameConfig->vsync ? 60 / gGameConfig->vsync : gGameConfig->maxFPS;
-		if(fpsLimit > 0) {
-#else
-		int fpsLimit = gGameConfig->maxFPS;
-		if(gGameConfig->maxFPS > 0 && !gGameConfig->vsync) {
-#endif
-			int64_t delta = std::round(fps * (1000.0f / fpsLimit) - cur_time);
-			if(delta > 0) {
-				int64_t t = timer->getRealTime();
-				while((timer->getRealTime() - t) < delta) {
-					epro::this_thread::sleep_for(std::chrono::milliseconds(1));
-				}
-			}
-		}
 		while(cur_time >= 1000) {
 			fpsCounter->setText(epro::format(gDataManager->GetSysString(1444), fps).data());
 			fps = 0;
@@ -2334,8 +2371,119 @@ bool Game::MainLoop() {
 				if(dInfo.time_left[dInfo.time_player])
 					dInfo.time_left[dInfo.time_player]--;
 		}
-		if(gGameConfig->maxFPS != -1)
-			epro::this_thread::sleep_for(std::chrono::milliseconds(1));
+		// Frame-pacing de alta precision (steady_clock) + VSync real y ahorro en segundo plano en macOS
+		{
+			const auto frameEndTime = PacingClock::now();
+			double targetPaceFps = 0.0;
+			bool precisionTail = true;
+#if EDOPRO_MACOS
+			const auto& vd = driver->getExposedVideoData();
+			auto resetVsyncProbe = [&]() {
+				vsyncNeedsSoftCap = false;
+				vsyncWarmup = 4;
+				vsyncRingCount = 0;
+				vsyncRingIdx = 0;
+			};
+			const int wantSwap = gGameConfig->vsync > 0 ? 1 : 0;
+			if(lastAppliedSwap != wantSwap) {
+				EDOPRO_SetSwapInterval(vd.OpenGLOSX.Context, wantSwap);
+				lastAppliedSwap = wantSwap;
+				resetVsyncProbe();
+				hasPacerDeadline = false;
+			}
+			if(resized || lastDisplayCheck == PacingClock::time_point::min() ||
+			   std::chrono::duration<double>(frameEndTime - lastDisplayCheck).count() >= 0.5) {
+				const double newHz = EDOPRO_GetDisplayRefreshRate(vd.OpenGLOSX.Window);
+				if(std::fabs(newHz - macDisplayHz) > 0.5)
+					resetVsyncProbe();
+				macDisplayHz = newHz;
+				lastDisplayCheck = frameEndTime;
+			}
+			const int visState = EDOPRO_GetWindowVisibilityState(vd.OpenGLOSX.Window);
+			if(visState != lastVisState) {
+				lastVisState = visState;
+				resetVsyncProbe();
+			}
+			if(visState == 2) {
+				// Ventana minimizada, oculta u ocluida: reducir GPU/CPU manteniendo red y reloj activos
+				targetPaceFps = dInfo.isInDuel ? 20.0 : 15.0;
+				precisionTail = false;
+			} else if(visState == 1) {
+				// Visible en pantalla sin foco (ej. segundo monitor o dividida)
+				if(dInfo.isInDuel) {
+					if(gGameConfig->vsync == 0)
+						targetPaceFps = (gGameConfig->maxFPS > 0) ? std::min((double)gGameConfig->maxFPS, 60.0) : 60.0;
+					else if(macDisplayHz > 65.0)
+						targetPaceFps = 60.0;
+				} else {
+					targetPaceFps = 30.0;
+					precisionTail = false;
+				}
+			} else {
+				// Ventana activa en primer plano
+				if(gGameConfig->vsync == 1) {
+					// VSync real por hardware (NSOpenGLCPSwapInterval = 1).
+					// En Apple Silicon (OpenGL sobre Metal) flushBuffer puede dejar pasar 2 frames por VBlank (120 FPS en panel 60 Hz).
+					// Medimos la cadencia real sobre una ventana de 8 frames y, si supera >112% de macDisplayHz, fijamos techo exacto a macDisplayHz.
+					if(!vsyncNeedsSoftCap) {
+						if(vsyncWarmup > 0) {
+							--vsyncWarmup;
+						} else {
+							const int oldestIdx = vsyncRingIdx;
+							if(vsyncRingCount >= 8) {
+								const double avgSec = std::chrono::duration<double>(frameEndTime - vsyncRing[oldestIdx]).count() / 8.0;
+								if(avgSec < (0.88 / std::max(30.0, macDisplayHz)))
+									vsyncNeedsSoftCap = true;
+							}
+							vsyncRing[vsyncRingIdx] = frameEndTime;
+							vsyncRingIdx = (vsyncRingIdx + 1) & 7;
+							if(vsyncRingCount < 8)
+								++vsyncRingCount;
+						}
+					}
+					if(vsyncNeedsSoftCap)
+						targetPaceFps = macDisplayHz;
+				} else if(gGameConfig->vsync > 1) {
+					targetPaceFps = std::max(15.0, macDisplayHz / (double)gGameConfig->vsync);
+				} else if(gGameConfig->maxFPS > 0) {
+					targetPaceFps = (double)gGameConfig->maxFPS;
+				}
+			}
+#else
+			if(gGameConfig->maxFPS > 0 && !gGameConfig->vsync)
+				targetPaceFps = (double)gGameConfig->maxFPS;
+#endif
+			if(targetPaceFps > 0.0) {
+				if(std::fabs(targetPaceFps - lastTargetPaceFps) > 1.0)
+					hasPacerDeadline = false;
+				lastTargetPaceFps = targetPaceFps;
+				const auto framePeriod = std::chrono::duration_cast<PacingClock::duration>(
+					std::chrono::duration<double>(1.0 / targetPaceFps));
+				if(!hasPacerDeadline) {
+					nextFrameDeadline = frameStartTime + framePeriod;
+					hasPacerDeadline = true;
+				} else {
+					nextFrameDeadline += framePeriod;
+					if(nextFrameDeadline + framePeriod < frameEndTime)
+						nextFrameDeadline = frameEndTime;
+				}
+				const auto nowPace = PacingClock::now();
+				if(nowPace < nextFrameDeadline) {
+					if(precisionTail) {
+						const auto coarseWake = nextFrameDeadline - std::chrono::microseconds(1200);
+						if(nowPace < coarseWake)
+							epro::this_thread::sleep_until(coarseWake);
+						while(PacingClock::now() < nextFrameDeadline)
+							epro::this_thread::yield();
+					} else {
+						epro::this_thread::sleep_until(nextFrameDeadline);
+					}
+				}
+			} else {
+				hasPacerDeadline = false;
+				lastTargetPaceFps = 0.0;
+			}
+		}
 	}
 	discord.UpdatePresence(DiscordWrapper::TERMINATE);
 	{
@@ -3028,6 +3176,7 @@ void Game::AddChatMsg(epro::wstringview name, epro::wstringview msg, int type) {
 void Game::AddLog(epro::wstringview msg, int param) {
 	logParam.push_back(param);
 	lstLog->addItem(msg.data());
+	fino::LogNativo(msg.data(), param);
 	if(!env->hasFocus(lstLog)) {
 		lstLog->setSelected(-1);
 	}

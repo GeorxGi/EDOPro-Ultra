@@ -1,3 +1,8 @@
+#include "../fino_internal.h"
+
+namespace ygo {
+namespace fino {
+
 // EDOPro Fino: inspeccionar carta (se incluye dentro de namespace fino en fino_fx.cpp)
 // Doble clic en una carta (campo, mano o ventanas de cartas): sale en grande, se inclina en 3D
 // siguiendo el raton y, si es de las fuertes, lleva brillo holografico.
@@ -12,6 +17,8 @@ struct Inspeccion {
 	bool especial = false;
 } I;
 
+} // namespace
+
 bool CartaEspecial(uint32_t code) {
 	const auto* d = gDataManager->GetCardData(code);
 	if(!d || !(d->type & TYPE_MONSTER))
@@ -19,6 +26,7 @@ bool CartaEspecial(uint32_t code) {
 	return (d->type & (TYPE_FUSION | TYPE_SYNCHRO | TYPE_XYZ | TYPE_LINK | TYPE_RITUAL)) || (int32_t)d->attack >= 2500 || (int)(d->level & 0xff) >= 7;
 }
 
+namespace {
 uint32_t CartaBajoRaton(irr::core::vector2di p) {
 	auto g = mainGame;
 	// ventanas de escoger o de mirar cartas: la que se esta mostrando en el panel
@@ -33,6 +41,10 @@ uint32_t CartaBajoRaton(irr::core::vector2di p) {
 	return 0;
 }
 } // namespace
+
+bool InspeccionActiva() {
+	return I.activa;
+}
 
 void AbrirInspeccion(uint32_t code) {
 	if(!code)
@@ -114,7 +126,7 @@ void DibujarInspeccion() {
 	Brillo({ cx, cy }, h * 1.3f, escala(I.especial ? SColor(255, 255, 200, 90) : SColor(255, 120, 160, 220), 0.22f * a));
 	DibujarCarta3D(g->imageManager.GetTextureCard(I.code, imgType::ART), I.holo, cx, cy, w, h, I.especial, a, true, (int)(I.code % 7));
 	if(fMini) {
-		const std::wstring ayuda = L"Mueve el ratón para girarla · clic para cerrar";
+		const std::wstring ayuda = Tr(L"Move cursor to tilt · click to close", L"Mueve el ratón para girarla · clic para cerrar");
 		const int aw = AnchoTexto(fMini, ayuda);
 		Texto(fMini, ayuda, irr::core::recti((int)(cx - aw / 2.f), (int)(H * 0.93f), (int)(cx + aw / 2.f + 4), (int)(H * 0.97f)), SColor((irr::u32)(200 * a), 220, 222, 230));
 	}
@@ -128,7 +140,7 @@ std::unordered_map<const ClientCard*, ManoHolo> mano_holo;
 
 bool InclinarMano(const ClientCard* c, float* m16) {
 	auto g = mainGame;
-	if(!c || c->location != LOCATION_HAND || c->is_moving || !g->dInfo.isInDuel) {
+	if(!c || c->location != LOCATION_HAND || c->is_moving || !g->dInfo.isInDuel || (gGameConfig && !gGameConfig->ultra_card_3d)) {
 		if(c)
 			mano_holo.erase(c);
 		return false;
@@ -197,3 +209,109 @@ bool InclinarMano(const ClientCard* c, float* m16) {
 	std::memcpy(m16, R.pointer(), sizeof(float) * 16);
 	return true;
 }
+
+bool DrawFieldCard(const ClientCard* pcard, irr::video::ITexture* tex, bool isFront, const float* worldMat16) {
+	auto* g = mainGame;
+	if(!g || !g->driver || !g->camera || !pcard || !tex || !worldMat16)
+		return false;
+	if(gGameConfig && !gGameConfig->ultra_card_3d)
+		return false;
+	auto* driver = g->driver;
+	if(!shaders::EnsureCardShader(driver))
+		return false;
+
+	const float alpha = clamp01(pcard->curAlpha / 255.f);
+	if(alpha <= 0.004f)
+		return true;
+
+	irr::core::matrix4 M;
+	std::memcpy(M.pointer(), worldMat16, sizeof(float) * 16);
+
+	irr::core::vector3df centro(0.f, 0.f, 0.f);
+	M.transformVect(centro);
+	irr::core::vector3df tx(isFront ? 1.f : -1.f, 0.f, 0.f);
+	irr::core::vector3df ty(0.f, 1.f, 0.f);
+	irr::core::vector3df n(0.f, 0.f, isFront ? 1.f : -1.f);
+	M.rotateVect(tx);
+	M.rotateVect(ty);
+	M.rotateVect(n);
+	if(tx.getLengthSQ() > 1e-8f) tx.normalize();
+	if(ty.getLengthSQ() > 1e-8f) ty.normalize();
+	if(n.getLengthSQ() > 1e-8f) n.normalize();
+
+	const irr::core::vector3df camPos = g->camera->getAbsolutePosition();
+	const float tSec = TiempoSegundos();
+	const float cardSeed = (float)(pcard->code % 97u) * 0.23f;
+
+	const bool inHand = (pcard->location == LOCATION_HAND);
+	const bool inStack = (pcard->location == LOCATION_DECK || pcard->location == LOCATION_EXTRA);
+	const bool hovered = (g->dField.hovered_card == pcard);
+	const bool isSpecial = isFront && pcard->code != 0 && (!inStack || pcard->is_moving) && CartaEspecial(pcard->code);
+
+	float tiltMag = 0.f;
+	float lxOff = 0.60f * std::sin(tSec * 0.55f + cardSeed);
+	float lyOff = -0.42f + 0.28f * std::cos(tSec * 0.42f + cardSeed * 0.7f);
+	if(inHand) {
+		auto it = mano_holo.find(pcard);
+		if(it != mano_holo.end()) {
+			const float rx = it->second.rx;
+			const float ry = it->second.ry;
+			tiltMag = clamp01(std::sqrt(rx * rx + ry * ry) / (12.f * irr::core::PI / 180.f));
+			lxOff = -ry * 3.8f;
+			lyOff = -rx * 3.8f;
+		} else {
+			lxOff = 0.35f * std::sin(tSec * 0.70f + cardSeed);
+			lyOff = -0.35f;
+		}
+	}
+
+	const irr::core::vector3df lightPos = centro + tx * lxOff + ty * lyOff + n * (inHand ? 2.1f : 2.7f);
+	irr::video::ITexture* foil = isSpecial ? ObtenerFoil((int)(pcard->code % 7u)) : nullptr;
+
+	float holoInt = 0.f;
+	if(isSpecial && foil) {
+		if(inHand)
+			holoInt = 0.28f + (hovered ? (0.14f + 0.16f * tiltMag) : 0.f);
+		else
+			holoInt = 0.26f + ((hovered || pcard->is_selected) ? 0.16f : 0.f) + (pcard->is_moving ? 0.12f : 0.f);
+	}
+
+	const float foilScale = clamp01((gGameConfig ? (float)gGameConfig->ultra_foil_intensity : 100.f) / 100.f);
+	const auto pantalla = driver->getScreenSize();
+	shaders::CardParams cp;
+	cp.worldMat = M;
+	cp.camPos = camPos;
+	cp.lightPos = lightPos;
+	cp.normal = n;
+	cp.tangentX = tx;
+	cp.tangentY = ty;
+	cp.screenWidth = (float)pantalla.Width;
+	cp.clipX0 = -1e9f;
+	cp.clipX1 = 1e9f;
+	cp.aspect = 1.0f / 0.70f;
+	cp.alpha = alpha;
+	cp.cornerRadius = 0.030f;
+	cp.edgeSoftness = 0.012f;
+	cp.alphaCutoff = 0.08f; // evita escribir profundidad en esquinas transparentes (Xyz/pilas)
+	cp.holoIntensity = holoInt * foilScale;
+	cp.parallaxDepth = (inHand ? 0.032f : 0.024f) * foilScale;
+	cp.timePhase = isSpecial ? (tSec * 0.22f + cardSeed) : 0.f;
+	cp.glareStrength = (isFront
+		? (inHand ? (hovered ? 0.85f : 0.48f) : (hovered ? 0.72f : 0.40f))
+		: (inStack && !pcard->is_moving ? 0.24f : (hovered ? 0.52f : 0.30f))) * (0.25f + 0.75f * foilScale);
+	cp.fresnelStrength = (isFront ? (inHand ? 0.22f : 0.20f) : 0.15f) * foilScale;
+	cp.bevelStrength = (isFront
+		? (hovered ? 0.36f : (isSpecial ? 0.26f : 0.20f))
+		: 0.16f) * (0.35f + 0.65f * foilScale);
+	cp.foilTintMix = (isSpecial && foilScale > 0.001f) ? 0.80f : 0.f;
+	cp.hoverBoost = hovered ? (inHand ? (0.45f + 0.55f * tiltMag) : 0.75f) : 0.f;
+
+	shaders::SetCardParams(cp);
+	auto mat = shaders::MakeCardMaterial(driver, tex, foil, true, true, true);
+	driver->setMaterial(mat);
+	driver->drawVertexPrimitiveList(isFront ? matManager.vCardFront : matManager.vCardBack, 4, matManager.iRectangle, 2);
+	return true;
+}
+
+} // namespace fino
+} // namespace ygo

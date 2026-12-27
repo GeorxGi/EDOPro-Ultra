@@ -14,7 +14,7 @@
 #include "single_mode.h"
 #include "client_card.h"
 #include "fmt.h"
-#include "fino_fx.h"
+#include "fino/fino_fx.h"
 
 namespace ygo {
 
@@ -307,6 +307,10 @@ void DeckBuilder::TriggerButton(int button_id) {
 	}
 }
 bool DeckBuilder::OnEvent(const irr::SEvent& event) {
+	if(fino::SettingsEvent(event))
+		return true;
+	if(fino::FileSaveEvent(event))
+		return true;
 	if(event.EventType == irr::EET_KEY_INPUT_EVENT && event.KeyInput.PressedDown && event.KeyInput.Key == irr::KEY_ESCAPE) {
 		if(fino::DeckEscape())
 			return true;

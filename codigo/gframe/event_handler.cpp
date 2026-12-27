@@ -7,7 +7,7 @@
 #include "math.h"
 #include "network.h"
 #include "game.h"
-#include "fino_fx.h"
+#include "fino/fino_fx.h"
 #include "duelclient.h"
 #include "data_manager.h"
 #include "image_manager.h"
@@ -60,6 +60,10 @@ namespace ygo {
 std::string showing_repo = "";
 
 bool ClientField::OnEvent(const irr::SEvent& event) {
+	if(fino::SettingsEvent(event))
+		return true;
+	if(fino::FileSaveEvent(event))
+		return true;
 	if(fino::Barra(event))
 		return true;
 	bool stopPropagation = false;
@@ -1578,14 +1582,9 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 						mcard = deck[hovered_controler].back();
 				} else if(hovered_location == LOCATION_SKILL) {
 					mcard = skills[hovered_controler];
-				} else {
-					const auto& self = mainGame->dInfo.isTeam1 ? mainGame->dInfo.selfnames : mainGame->dInfo.opponames;
-					const auto& oppo = mainGame->dInfo.isTeam1 ? mainGame->dInfo.opponames : mainGame->dInfo.selfnames;
-					if(mainGame->Resize(327, 8, 630, 51 + static_cast<irr::s32>(23 * (self.size() - 1))).isPointInside(mousepos))
-						mplayer = 0;
-					else if(mainGame->Resize(689, 8, 991, 51 + static_cast<irr::s32>(23 * (oppo.size() - 1))).isPointInside(mousepos))
-						mplayer = 1;
 				}
+				// fino: las placas de LP viven en las esquinas superiores con tooltip Glassmorphism propio;
+				// se omiten los hitboxes heredados del centro superior (327..630 y 689..991) para evitar tooltips fantasma.
 			}
 			if(hovered_location == LOCATION_HAND && (mainGame->dInfo.is_shuffling || mainGame->dInfo.curMsg == MSG_SHUFFLE_HAND))
 				mcard = 0;
@@ -1837,7 +1836,11 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 		case irr::gui::EGET_ELEMENT_HOVERED: {
 			// Set cursor to an I-Beam if hovering over a visible enabled edit box, otherwise clear stuck I-Beam
 			auto* cur = mainGame->device ? mainGame->device->getCursorControl() : nullptr;
-			if (event.GUIEvent.Caller->getType() == irr::gui::EGUIET_EDIT_BOX && event.GUIEvent.Caller->isEnabled() && IsTrulyVisible(event.GUIEvent.Caller)) {
+			auto* el = event.GUIEvent.Caller;
+			const bool overlayBloq = fino::IsSettingsOpen() || fino::IsFileSaveOpen() || fino::IsMainMenuActive() ||
+									 mainGame->is_building || (mainGame->wRoomListPlaceholder && mainGame->wRoomListPlaceholder->isVisible());
+			const bool onScreen = el && el->getAbsolutePosition().UpperLeftCorner.X > -5000;
+			if (!overlayBloq && onScreen && el->getType() == irr::gui::EGUIET_EDIT_BOX && el->isEnabled() && IsTrulyVisible(el)) {
 				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_IBEAM);
 				return true;
 			} else if (cur && cur->getActiveIcon() == irr::gui::ECI_IBEAM) {
@@ -2303,7 +2306,10 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 		if(event.MouseInput.Event == irr::EMIE_MOUSE_MOVED) {
 			auto* cur = mainGame->device ? mainGame->device->getCursorControl() : nullptr;
 			auto* el = mainGame->env->getRootGUIElement()->getElementFromPoint({ event.MouseInput.X, event.MouseInput.Y });
-			const bool onEdit = el && el->getType() == irr::gui::EGUIET_EDIT_BOX && el->isEnabled() && IsTrulyVisible(el);
+			const bool overlayBloq = fino::IsSettingsOpen() || fino::IsFileSaveOpen() || fino::IsMainMenuActive() ||
+									 mainGame->is_building || (mainGame->wRoomListPlaceholder && mainGame->wRoomListPlaceholder->isVisible());
+			const bool onScreen = el && el->getAbsolutePosition().UpperLeftCorner.X > -5000;
+			const bool onEdit = !overlayBloq && onScreen && el->getType() == irr::gui::EGUIET_EDIT_BOX && el->isEnabled() && IsTrulyVisible(el);
 			if(onEdit && cur && cur->getActiveIcon() != irr::gui::ECI_IBEAM) {
 				GUIUtils::ChangeCursor(mainGame->device, irr::gui::ECI_IBEAM);
 			} else if(!onEdit && cur && cur->getActiveIcon() == irr::gui::ECI_IBEAM) {
@@ -2504,9 +2510,14 @@ inline irr::core::vector3df MouseToField(const irr::core::vector2d<irr::s32>& mo
 
 bool CheckHand(const irr::core::vector2d<irr::s32>& mouse, const std::vector<ClientCard*>& hand) {
 	if(hand.empty()) return false;
-	irr::core::recti rect{ hand.front()->hand_collision.UpperLeftCorner, hand.back()->hand_collision.LowerRightCorner };
-	if(!rect.isValid())
-		rect = { hand.back()->hand_collision.UpperLeftCorner, hand.front()->hand_collision.LowerRightCorner };
+	irr::core::recti rect = ClientField::GetHandCardHitbox(hand.front());
+	for(size_t i = 1; i < hand.size(); ++i) {
+		const auto r = ClientField::GetHandCardHitbox(hand[i]);
+		rect.UpperLeftCorner.X = std::min(rect.UpperLeftCorner.X, r.UpperLeftCorner.X);
+		rect.UpperLeftCorner.Y = std::min(rect.UpperLeftCorner.Y, r.UpperLeftCorner.Y);
+		rect.LowerRightCorner.X = std::max(rect.LowerRightCorner.X, r.LowerRightCorner.X);
+		rect.LowerRightCorner.Y = std::max(rect.LowerRightCorner.Y, r.LowerRightCorner.Y);
+	}
 	return rect.isPointInside(mouse);
 }
 
@@ -2516,8 +2527,19 @@ void ClientField::GetHoverField(const irr::core::vector2d<irr::s32>& mouse) {
 	if(CheckHand(mouse, hand[0])) {
 		hovered_controler = 0;
 		hovered_location = LOCATION_HAND;
+		// Si la carta ya seleccionada sobresale hacia arriba al elevarse, priorizar su zona elevada
+		// (esta dibujada delante de las vecinas) sin entorpecer el barrido horizontal en la zona en reposo.
+		for(auto* pcard : hand[0]) {
+			if(pcard->is_hovered) {
+				const auto lifted = GetHandCardScreenRect(pcard);
+				if(lifted.isPointInside(mouse) && mouse.Y < pcard->hand_collision.UpperLeftCorner.Y) {
+					hovered_sequence = pcard->sequence;
+					return;
+				}
+			}
+		}
 		for(auto it = hand[0].rbegin(); it != hand[0].rend(); it++) {
-			if((*it)->hand_collision.isPointInside(mouse)) {
+			if(GetHandCardHitbox(*it).isPointInside(mouse)) {
 				hovered_sequence = (*it)->sequence;
 				return;
 			}
@@ -2526,8 +2548,17 @@ void ClientField::GetHoverField(const irr::core::vector2d<irr::s32>& mouse) {
 	} else if(CheckHand(mouse, hand[1])) {
 		hovered_controler = 1;
 		hovered_location = LOCATION_HAND;
+		for(auto* pcard : hand[1]) {
+			if(pcard->is_hovered) {
+				const auto lifted = GetHandCardScreenRect(pcard);
+				if(lifted.isPointInside(mouse) && !pcard->hand_collision.isPointInside(mouse)) {
+					hovered_sequence = pcard->sequence;
+					return;
+				}
+			}
+		}
 		for(auto it = hand[1].begin(); it != hand[1].end(); it++) {
-			if((*it)->hand_collision.isPointInside(mouse)) {
+			if(GetHandCardHitbox(*it).isPointInside(mouse)) {
 				hovered_sequence = (*it)->sequence;
 				return;
 			}

@@ -1,4 +1,9 @@
-// fino_deck.inc: Editor de Mazos 100% personalizado, minimalista, bilingue (EN/ES) estilo Master Duel.
+#include "../fino_internal.h"
+
+namespace ygo {
+namespace fino {
+
+// fino_deck.cpp: Editor de Mazos 100% personalizado, minimalista, bilingue (EN/ES) estilo Master Duel.
 // Oculta las cajas grises legacy de Irrlicht y renderiza 3 columnas limpias + dialogo moderno de filtros.
 namespace {
 
@@ -12,22 +17,7 @@ enum DeckPopup {
 	DP_ADV_FILTER
 };
 
-// Multiidioma: Espanol si el locale empieza con "es"/"Es", Ingles como fallback para todo lo demas
-bool EsEspanolDeck() {
-	if(!gGameConfig)
-		return false;
-	const auto& loc = gGameConfig->locale;
-	if(loc.size() >= 2) {
-		const unsigned char c0 = (unsigned char)loc[0];
-		const unsigned char c1 = (unsigned char)loc[1];
-		if((c0 == 'e' || c0 == 'E') && (c1 == 's' || c1 == 'S'))
-			return true;
-	}
-	return false;
-}
-inline const wchar_t* Tr(const wchar_t* en, const wchar_t* es) {
-	return EsEspanolDeck() ? es : en;
-}
+// Tr(en, es) y EsEspanol() definidos en fino_fx.cpp para toda la capa Fino/Ultra.
 
 struct DeckBtn {
 	irr::core::recti rect;
@@ -84,8 +74,7 @@ struct DeckCanvasUI {
 	float insp_view_h = 160.f;
 	bool dragging_insp_scroll = false;
 	irr::core::recti insp_track_rect{ 0, 0, 0, 0 };
-	int insp_wrap_w = -1;
-	std::vector<std::wstring> insp_lines;
+	RichCardTextCache insp_rich;
 
 	// Toast breve de confirmacion
 	std::wstring toast_msg;
@@ -307,18 +296,47 @@ void DibujarCartaGrid(const CardDataC* cp, const irr::core::recti& dest, LFList*
 	irr::video::ITexture* img = loadImg ? g->imageManager.GetTextureCard(cp->code, imgType::THUMB) : g->imageManager.tUnknown;
 	if(!img)
 		return;
-	const auto sz = img->getOriginalSize();
+	const float s = (float)g->driver->getScreenSize().Height / 640.f;
 	irr::core::recti r = dest;
 	if(hover)
-		r -= irr::core::vector2di(0, 2);
+		r -= irr::core::vector2di(0, (irr::s32)std::max(1.f, 2.f * s));
 
-	if(!clip || (r.LowerRightCorner.Y >= clip->UpperLeftCorner.Y && r.UpperLeftCorner.Y <= clip->LowerRightCorner.Y)) {
-		const irr::core::recti sh(r.UpperLeftCorner.X + 2, r.UpperLeftCorner.Y + 3, r.LowerRightCorner.X + 2, r.LowerRightCorner.Y + 3);
-		g->driver->draw2DRectangle(SColor(115, 0, 0, 0), sh, clip);
+	const float x0 = (float)r.UpperLeftCorner.X, y0 = (float)r.UpperLeftCorner.Y;
+	const float x1 = (float)r.LowerRightCorner.X, y1 = (float)r.LowerRightCorner.Y;
+	const float rh = y1 - y0;
+	if(x1 <= x0 || rh <= 0.5f)
+		return;
+
+	const float clipTop = clip ? (float)clip->UpperLeftCorner.Y : -1e9f;
+	const float clipBot = clip ? (float)clip->LowerRightCorner.Y :  1e9f;
+	const float vy0 = std::max(y0, clipTop);
+	const float vy1 = std::min(y1, clipBot);
+	if(vy1 <= vy0 + 0.5f)
+		return;
+
+	// Sombra suave recortada al contenedor
+	{
+		const float shY0 = std::max(y0 + 2.5f * s, clipTop);
+		const float shY1 = std::min(y1 + 2.5f * s, clipBot);
+		if(shY1 > shY0)
+			RectV(x0 + 2.f * s, shY0, x1 + 2.f * s, shY1, SColor(112, 0, 0, 0), SColor(112, 0, 0, 0));
 	}
-	g->imageManager.draw2DImageFilterScaled(img, r, irr::core::recti(0, 0, (irr::s32)sz.Width, (irr::s32)sz.Height), clip, 0, false);
 
-	if(!g->is_siding && lflist) {
+	// Render directo en GPU con filtrado bilineal y clipping UV exacto (inmune a resize/maximizado)
+	{
+		const auto orig = img->getOriginalSize();
+		const auto texSz = img->getSize();
+		const float uMax = (float)orig.Width / (float)std::max<irr::u32>(1u, texSz.Width);
+		const float vMax = (float)orig.Height / (float)std::max<irr::u32>(1u, texSz.Height);
+		const float v0 = ((vy0 - y0) / rh) * vMax;
+		const float v1 = ((vy1 - y0) / rh) * vMax;
+		const vector2df q[4] = { { x0, vy0 }, { x1, vy0 }, { x0, vy1 }, { x1, vy1 } };
+		const SColor white(255, 255, 255, 255);
+		const SColor cols[4] = { white, white, white, white };
+		Quad4(img, q, cols, false, irr::core::rectf(0.f, v0, uMax, v1));
+	}
+
+	if(!g->is_siding && lflist && g->imageManager.tLim) {
 		auto flit = lflist->GetLimitationIterator(cp);
 		int lim = 3;
 		if(flit == lflist->content.end()) {
@@ -326,56 +344,32 @@ void DibujarCartaGrid(const CardDataC* cp, const irr::core::recti& dest, LFList*
 		} else {
 			lim = flit->second;
 		}
-		const int bs = std::max(14, r.getWidth() * 34 / 100);
-		const irr::core::recti lrect(r.UpperLeftCorner.X + 1, r.UpperLeftCorner.Y + 1, r.UpperLeftCorner.X + 1 + bs, r.UpperLeftCorner.Y + 1 + bs);
-		if(lim <= 0)
-			g->imageManager.draw2DImageFilterScaled(g->imageManager.tLim, lrect, irr::core::recti(0, 0, 64, 64), clip, 0, true);
-		else if(lim == 1)
-			g->imageManager.draw2DImageFilterScaled(g->imageManager.tLim, lrect, irr::core::recti(64, 0, 128, 64), clip, 0, true);
-		else if(lim == 2)
-			g->imageManager.draw2DImageFilterScaled(g->imageManager.tLim, lrect, irr::core::recti(0, 64, 64, 128), clip, 0, true);
+		if(lim <= 2) {
+			const float bs = std::max(14.f * s, (x1 - x0) * 0.34f);
+			const float lx0 = x0 + 1.f * s, ly0 = y0 + 1.f * s;
+			const float lx1 = lx0 + bs, ly1 = ly0 + bs;
+			const float lvy0 = std::max(ly0, clipTop);
+			const float lvy1 = std::min(ly1, clipBot);
+			if(lvy1 > lvy0 + 0.5f) {
+				const float baseU0 = (lim == 1) ? 0.5f : 0.f;
+				const float baseV0 = (lim == 2) ? 0.5f : 0.f;
+				const float lv0 = baseV0 + ((lvy0 - ly0) / bs) * 0.5f;
+				const float lv1 = baseV0 + ((lvy1 - ly0) / bs) * 0.5f;
+				const vector2df lq[4] = { { lx0, lvy0 }, { lx1, lvy0 }, { lx0, lvy1 }, { lx1, lvy1 } };
+				const SColor white(255, 255, 255, 255);
+				const SColor cols[4] = { white, white, white, white };
+				alfa_textura = true;
+				Quad4(g->imageManager.tLim, lq, cols, false, irr::core::rectf(baseU0, lv0, baseU0 + 0.5f, lv1));
+				alfa_textura = false;
+			}
+		}
 	}
 
-	if(hover) {
-		const float x0 = (float)r.UpperLeftCorner.X, y0 = (float)r.UpperLeftCorner.Y;
-		const float x1 = (float)r.LowerRightCorner.X, y1 = (float)r.LowerRightCorner.Y;
-		if(!clip || (y0 >= clip->UpperLeftCorner.Y && y1 <= clip->LowerRightCorner.Y))
+	if(hover && (!clip || (y0 >= clipTop && y1 <= clipBot))) {
+		if(!PillSDF(x0 - 1.5f * s, y0 - 1.5f * s, x1 + 1.5f * s, y1 + 1.5f * s,
+					SColor(0, 0, 0, 0), SColor(0, 0, 0, 0), SColor(255, 250, 212, 92),
+					3.5f * s, std::max(1.8f, 1.8f * s), 0.25f, 1.f))
 			Contorno(x0 - 1, y0 - 1, x1 + 1, y1 + 1, 2, SColor(255, 248, 206, 86));
-	}
-}
-
-void PintarPillRect(const irr::core::recti& rect, const std::wstring& label, SColor accent, bool primary, bool active, bool hover) {
-	const float x0 = (float)rect.UpperLeftCorner.X, y0 = (float)rect.UpperLeftCorner.Y;
-	const float x1 = (float)rect.LowerRightCorner.X, y1 = (float)rect.LowerRightCorner.Y;
-	SColor top, bot, brd, txt;
-	if(primary) {
-		top = hover ? SColor(255, 248, 206, 98) : SColor(255, 232, 184, 72);
-		bot = hover ? SColor(255, 212, 162, 48) : SColor(255, 186, 138, 36);
-		brd = SColor(255, 255, 236, 164);
-		txt = SColor(255, 18, 15, 10);
-	} else if(active) {
-		top = SColor(245, accent.getRed(), accent.getGreen(), accent.getBlue());
-		bot = SColor(245, (irr::u32)(accent.getRed() * 0.68f), (irr::u32)(accent.getGreen() * 0.68f), (irr::u32)(accent.getBlue() * 0.68f));
-		brd = SColor(255, 255, 238, 178);
-		txt = SColor(255, 16, 15, 12);
-	} else if(hover) {
-		top = SColor(235, 42, 48, 64);
-		bot = SColor(235, 28, 33, 46);
-		brd = SColor(220, accent.getRed(), accent.getGreen(), accent.getBlue());
-		txt = SColor(255, 248, 248, 252);
-	} else {
-		top = SColor(205, 22, 26, 36);
-		bot = SColor(205, 15, 18, 26);
-		brd = SColor(75, accent.getRed(), accent.getGreen(), accent.getBlue());
-		txt = SColor(230, 214, 218, 228);
-	}
-	RectV(x0, y0, x1, y1, top, bot);
-	if(primary || active)
-		RectV(x0 + 1, y0 + 1, x1 - 1, y0 + (y1 - y0) * 0.38f, SColor(50, 255, 255, 255), SColor(0, 255, 255, 255));
-	Contorno(x0, y0, x1 - 1, y1 - 1, 1, brd);
-	if(fMini) {
-		const irr::core::recti tr(rect.UpperLeftCorner.X + 4, rect.UpperLeftCorner.Y, rect.LowerRightCorner.X - 4, rect.LowerRightCorner.Y);
-		Texto(fMini, label, tr, txt, true, &tr);
 	}
 }
 
@@ -768,14 +762,16 @@ void DibujarTooltipBanlist() {
 	x0 = std::max(g->Scale(8), x0);
 	y0 = std::max(g->Scale(8), y0);
 
+	const float s = (float)sz.Height / 640.f;
 	const int x1 = x0 + boxW, y1 = y0 + boxH;
-	// Sombra y panel glass
-	RectV((float)(x0 + g->Scale(3)), (float)(y0 + g->Scale(4)), (float)(x1 + g->Scale(3)), (float)(y1 + g->Scale(4)),
-		  SColor(150, 0, 0, 0), SColor(150, 0, 0, 0));
-	RectV((float)x0, (float)y0, (float)x1, (float)y1, SColor(246, 18, 22, 34), SColor(250, 11, 14, 22));
-	// Franja lateral de severidad
-	RectV((float)x0, (float)y0, (float)(x0 + g->Scale(3)), (float)y1, info.accent, Oscuro(info.accent, 0.65f));
-	Contorno((float)x0, (float)y0, (float)(x1 - 1), (float)(y1 - 1), 1, SColor(185, info.accent.getRed(), info.accent.getGreen(), info.accent.getBlue()));
+	if(!PanelVidrio((float)x0, (float)y0, (float)x1, (float)y1, SColor(208, 16, 20, 34), SColor(232, 9, 12, 22),
+					SColor(205, info.accent.getRed(), info.accent.getGreen(), info.accent.getBlue()), 9.f, 1.f, 0.92f)) {
+		RectV((float)x0, (float)y0, (float)x1, (float)y1, SColor(246, 18, 22, 34), SColor(250, 11, 14, 22));
+		Contorno((float)x0, (float)y0, (float)(x1 - 1), (float)(y1 - 1), 1, SColor(185, info.accent.getRed(), info.accent.getGreen(), info.accent.getBlue()));
+	}
+	if(!PillSDF((float)x0 + 4.f * s, (float)y0 + 6.f * s, (float)x0 + 7.f * s, (float)y1 - 6.f * s,
+				info.accent, Oscuro(info.accent, 0.70f), SColor(0, 0, 0, 0), 1.5f * s, 0.f, 0.f))
+		RectV((float)x0, (float)y0, (float)(x0 + g->Scale(3)), (float)y1, info.accent, Oscuro(info.accent, 0.65f));
 
 	const int tx0 = x0 + padX + g->Scale(3);
 	const int tx1 = x1 - padX;
@@ -791,15 +787,18 @@ void DibujarInspectorIzquierdo(float dt) {
 	const float X0 = (float)R.UpperLeftCorner.X, Y0 = (float)R.UpperLeftCorner.Y;
 	const float X1 = (float)R.LowerRightCorner.X, Y1 = (float)R.LowerRightCorner.Y;
 
-	RectV(X0, Y0, X1, Y1, SColor(232, 15, 19, 30), SColor(242, 9, 12, 20));
-	Contorno(X0, Y0, X1 - 1, Y1 - 1, 1, SColor(72, 190, 165, 98));
+	if(!PanelVidrio(X0, Y0, X1, Y1, SColor(172, 15, 19, 32), SColor(204, 9, 12, 22), SColor(102, 212, 174, 92), 10.f, 1.f, 0.90f)) {
+		RectV(X0, Y0, X1, Y1, SColor(232, 15, 19, 30), SColor(242, 9, 12, 20));
+		Contorno(X0, Y0, X1 - 1, Y1 - 1, 1, SColor(72, 190, 165, 98));
+	}
 
 	const uint32_t code = g->showingcard;
 	if(code != DC.insp_code) {
 		DC.insp_code = code;
 		DC.insp_fade = 0.f;
 		DC.insp_scroll = DC.insp_scroll_obj = 0.f;
-		DC.insp_wrap_w = -1;
+		DC.dragging_insp_scroll = false;
+		DC.insp_rich.Invalidate();
 	}
 	if(!code) {
 		if(fMini)
@@ -849,12 +848,17 @@ void DibujarInspectorIzquierdo(float dt) {
 			DibujarAtributo(tipo, cd ? cd->attribute : 0, cx, cy, d, a);
 	}
 
+	const float sUI = (float)g->driver->getScreenSize().Height / 640.f;
 	const auto rSt = g->Resize(18, 340, 230, 366);
-	RectH((float)rSt.UpperLeftCorner.X, (float)rSt.UpperLeftCorner.Y, (float)rSt.LowerRightCorner.X, (float)rSt.LowerRightCorner.Y,
-		  SColor(210, Oscuro(marco, 0.35f).getRed(), Oscuro(marco, 0.35f).getGreen(), Oscuro(marco, 0.35f).getBlue()),
-		  SColor(210, 18, 22, 32));
-	Contorno((float)rSt.UpperLeftCorner.X, (float)rSt.UpperLeftCorner.Y, (float)rSt.LowerRightCorner.X - 1, (float)rSt.LowerRightCorner.Y - 1, 1,
-			 SColor(110, marco.getRed(), marco.getGreen(), marco.getBlue()));
+	if(!PillSDF((float)rSt.UpperLeftCorner.X, (float)rSt.UpperLeftCorner.Y, (float)rSt.LowerRightCorner.X, (float)rSt.LowerRightCorner.Y,
+				SColor(205, (irr::u32)(18 + marco.getRed() * 0.24f), (irr::u32)(22 + marco.getGreen() * 0.24f), (irr::u32)(32 + marco.getBlue() * 0.24f)),
+				SColor(220, 14, 17, 27), SColor(145, marco.getRed(), marco.getGreen(), marco.getBlue()), 7.f * sUI, std::max(1.f, sUI), 0.32f)) {
+		RectH((float)rSt.UpperLeftCorner.X, (float)rSt.UpperLeftCorner.Y, (float)rSt.LowerRightCorner.X, (float)rSt.LowerRightCorner.Y,
+			  SColor(210, Oscuro(marco, 0.35f).getRed(), Oscuro(marco, 0.35f).getGreen(), Oscuro(marco, 0.35f).getBlue()),
+			  SColor(210, 18, 22, 32));
+		Contorno((float)rSt.UpperLeftCorner.X, (float)rSt.UpperLeftCorner.Y, (float)rSt.LowerRightCorner.X - 1, (float)rSt.LowerRightCorner.Y - 1, 1,
+				 SColor(110, marco.getRed(), marco.getGreen(), marco.getBlue()));
+	}
 	if(cd && fMini) {
 		std::wstring st;
 		if(tipo & TYPE_MONSTER) {
@@ -881,12 +885,15 @@ void DibujarInspectorIzquierdo(float dt) {
 	if(banInfo.restricted || banInfo.violates) {
 		const auto rBan = g->Resize(18, 370, 230, 392);
 		const SColor ac = banInfo.violates ? SColor(255, 236, 82, 76) : banInfo.accent;
-		RectH((float)rBan.UpperLeftCorner.X, (float)rBan.UpperLeftCorner.Y, (float)rBan.LowerRightCorner.X, (float)rBan.LowerRightCorner.Y,
-			  SColor(220, (irr::u32)(ac.getRed() * 0.28f), (irr::u32)(ac.getGreen() * 0.28f), (irr::u32)(ac.getBlue() * 0.28f)),
-			  SColor(220, 16, 18, 28));
-		RectV((float)rBan.UpperLeftCorner.X, (float)rBan.UpperLeftCorner.Y, (float)(rBan.UpperLeftCorner.X + g->Scale(3)), (float)rBan.LowerRightCorner.Y, ac, ac);
-		Contorno((float)rBan.UpperLeftCorner.X, (float)rBan.UpperLeftCorner.Y, (float)rBan.LowerRightCorner.X - 1, (float)rBan.LowerRightCorner.Y - 1, 1,
-				 SColor(145, ac.getRed(), ac.getGreen(), ac.getBlue()));
+		if(!PillSDF((float)rBan.UpperLeftCorner.X, (float)rBan.UpperLeftCorner.Y, (float)rBan.LowerRightCorner.X, (float)rBan.LowerRightCorner.Y,
+					SColor(215, (irr::u32)(ac.getRed() * 0.28f), (irr::u32)(ac.getGreen() * 0.28f), (irr::u32)(ac.getBlue() * 0.28f)),
+					SColor(225, 16, 18, 28), SColor(180, ac.getRed(), ac.getGreen(), ac.getBlue()), 6.5f * sUI, std::max(1.f, sUI), 0.30f)) {
+			RectH((float)rBan.UpperLeftCorner.X, (float)rBan.UpperLeftCorner.Y, (float)rBan.LowerRightCorner.X, (float)rBan.LowerRightCorner.Y,
+				  SColor(220, (irr::u32)(ac.getRed() * 0.28f), (irr::u32)(ac.getGreen() * 0.28f), (irr::u32)(ac.getBlue() * 0.28f)),
+				  SColor(220, 16, 18, 28));
+			Contorno((float)rBan.UpperLeftCorner.X, (float)rBan.UpperLeftCorner.Y, (float)rBan.LowerRightCorner.X - 1, (float)rBan.LowerRightCorner.Y - 1, 1,
+					 SColor(145, ac.getRed(), ac.getGreen(), ac.getBlue()));
+		}
 		if(fMini) {
 			const std::wstring pillTxt = banInfo.violates ? (banInfo.badge_title + L"  ·  " + banInfo.violation_line) : banInfo.badge_title;
 			const irr::core::recti rBanIn(rBan.UpperLeftCorner.X + g->Scale(7), rBan.UpperLeftCorner.Y, rBan.LowerRightCorner.X - g->Scale(4), rBan.LowerRightCorner.Y);
@@ -897,25 +904,17 @@ void DibujarInspectorIzquierdo(float dt) {
 
 	const auto rTxt = g->Resize(18, txtTopY, 224, g->is_siding ? 620 : 586);
 	if(fTexto) {
-		if(DC.insp_wrap_w != rTxt.getWidth()) {
-			DC.insp_wrap_w = rTxt.getWidth();
-			const auto txt = gDataManager->GetText(code);
-			DC.insp_lines = Envolver(fTexto, std::wstring(txt.data(), txt.size()), rTxt.getWidth());
-		}
-		const int lh = (int)(fTexto->getDimensionustring(irr::core::ustring(L"Ag")).Height * 1.15f);
-		DC.insp_line_h = (float)std::max(lh, 10);
+		const auto txtv = gDataManager->GetText(code);
+		const std::wstring txt(txtv.data(), txtv.size());
+		float totalH = 0.f, lhF = 16.f;
+		PrepareRichCardText(DC.insp_rich, fTexto, code, txt, rTxt.getWidth(), 1.15f, totalH, lhF);
+		DC.insp_line_h = lhF;
 		DC.insp_view_h = (float)rTxt.getHeight();
-		const float totalH = (float)(lh * DC.insp_lines.size());
 		DC.insp_max_scroll = std::max(0.f, totalH - (float)rTxt.getHeight());
 		DC.insp_scroll_obj = std::min(DC.insp_scroll_obj, DC.insp_max_scroll);
-		int y = rTxt.UpperLeftCorner.Y - (int)DC.insp_scroll;
-		for(const auto& l : DC.insp_lines) {
-			if(y + lh >= rTxt.UpperLeftCorner.Y && y <= rTxt.LowerRightCorner.Y) {
-				const irr::core::recti rl(rTxt.UpperLeftCorner.X, y, rTxt.LowerRightCorner.X, y + lh);
-				fTexto->drawustring(irr::core::ustring(l.c_str()), rl, SColor((irr::u32)(238 * a), 228, 232, 242), false, true, &rTxt);
-			}
-			y += lh;
-		}
+		const bool allowKwHover = !IsSettingsOpen() && !IsFileSaveOpen() && DC.popup == DP_NONE &&
+								  !HayModalEDOProAbierto() && !DC.dragging_insp_scroll && !g->deckBuilder.is_draging;
+		DrawRichCardText(DC.insp_rich, fTexto, rTxt, R, DC.insp_scroll, a, SColor(238, 228, 232, 242), lhF, allowKwHover);
 		if(DC.insp_max_scroll > 0) {
 			const int tx0 = rTxt.LowerRightCorner.X + g->Scale(2);
 			const int tx1 = rTxt.LowerRightCorner.X + g->Scale(10);
@@ -962,12 +961,17 @@ void DibujarCabeceraSeccion(int kind, int total, const std::wstring& sizeStr, in
 		if(total > 15) countCol = SColor(255, 245, 96, 86);
 	}
 
+	const float s = (float)g->driver->getScreenSize().Height / 640.f;
 	const auto r = g->Resize(248, y0, 728, y1);
 	const float rx0 = (float)r.UpperLeftCorner.X, ry0 = (float)r.UpperLeftCorner.Y;
 	const float rx1 = (float)r.LowerRightCorner.X, ry1 = (float)r.LowerRightCorner.Y;
-	RectV(rx0, ry0, rx1, ry1, SColor(220, 22, 26, 38), SColor(225, 14, 17, 26));
-	RectV(rx0, ry0, rx0 + 3.f, ry1, acento, acento);
-	Contorno(rx0, ry0, rx1 - 1, ry1 - 1, 1, SColor(65, acento.getRed(), acento.getGreen(), acento.getBlue()));
+	if(!PillSDF(rx0, ry0, rx1, ry1, SColor(200, 22, 27, 42), SColor(220, 13, 17, 28),
+				SColor(115, acento.getRed(), acento.getGreen(), acento.getBlue()), 7.f * s, std::max(1.f, s), 0.30f)) {
+		RectV(rx0, ry0, rx1, ry1, SColor(220, 22, 26, 38), SColor(225, 14, 17, 26));
+		Contorno(rx0, ry0, rx1 - 1, ry1 - 1, 1, SColor(65, acento.getRed(), acento.getGreen(), acento.getBlue()));
+	}
+	if(!PillSDF(rx0 + 3.f * s, ry0 + 4.f * s, rx0 + 6.5f * s, ry1 - 4.f * s, acento, Oscuro(acento, 0.72f), SColor(0, 0, 0, 0), 1.8f * s, 0.f, 0.f))
+		RectV(rx0, ry0, rx0 + 3.f, ry1, acento, acento);
 
 	if(fMini) {
 		Texto(fMini, titulo, g->Resize(258, y0, 340, y1), SColor(235, 224, 218, 200), false);
@@ -1011,9 +1015,12 @@ void DibujarZonaMazoCentral() {
 
 	auto CajaCanvas = [&](int y0, int y1) {
 		const auto r = g->Resize(248, y0, 728, y1);
-		RectV((float)r.UpperLeftCorner.X, (float)r.UpperLeftCorner.Y, (float)r.LowerRightCorner.X, (float)r.LowerRightCorner.Y,
-			  SColor(205, 13, 16, 25), SColor(218, 9, 11, 18));
-		Contorno((float)r.UpperLeftCorner.X, (float)r.UpperLeftCorner.Y, (float)r.LowerRightCorner.X - 1, (float)r.LowerRightCorner.Y - 1, 1, SColor(58, 150, 165, 198));
+		if(!PanelVidrio((float)r.UpperLeftCorner.X, (float)r.UpperLeftCorner.Y, (float)r.LowerRightCorner.X, (float)r.LowerRightCorner.Y,
+						SColor(158, 13, 17, 28), SColor(186, 8, 11, 19), SColor(78, 162, 180, 216), 8.f, 1.f, 0.65f)) {
+			RectV((float)r.UpperLeftCorner.X, (float)r.UpperLeftCorner.Y, (float)r.LowerRightCorner.X, (float)r.LowerRightCorner.Y,
+				  SColor(205, 13, 16, 25), SColor(218, 9, 11, 18));
+			Contorno((float)r.UpperLeftCorner.X, (float)r.UpperLeftCorner.Y, (float)r.LowerRightCorner.X - 1, (float)r.LowerRightCorner.Y - 1, 1, SColor(58, 150, 165, 198));
+		}
 	};
 
 	DibujarCabeceraSeccion(0, (int)deck.main.size(), GetSizeStr(deck.main, gdeckManager->pre_deck.main),
@@ -1062,9 +1069,12 @@ void DibujarZonaMazoCentral() {
 void DibujarCatalogoDerecho(float dt) {
 	auto g = mainGame;
 	const auto R = g->Resize(738, 54, 1014, 630);
-	RectV((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X, (float)R.LowerRightCorner.Y,
-		  SColor(226, 15, 19, 30), SColor(238, 9, 12, 20));
-	Contorno((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X - 1, (float)R.LowerRightCorner.Y - 1, 1, SColor(78, 212, 174, 78));
+	if(!PanelVidrio((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X, (float)R.LowerRightCorner.Y,
+					SColor(170, 15, 19, 32), SColor(202, 9, 12, 22), SColor(106, 216, 178, 84), 10.f, 1.f, 0.90f)) {
+		RectV((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X, (float)R.LowerRightCorner.Y,
+			  SColor(226, 15, 19, 30), SColor(238, 9, 12, 20));
+		Contorno((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X - 1, (float)R.LowerRightCorner.Y - 1, 1, SColor(78, 212, 174, 78));
+	}
 
 	const auto& res = g->deckBuilder.results;
 	if(fMini) {
@@ -1117,10 +1127,13 @@ void DibujarCatalogoDerecho(float dt) {
 				const int by1 = cardRect.LowerRightCorner.Y - g->Scale(2);
 				const int bx0 = bx1 - pw, by0 = by1 - ph;
 				if(by0 >= clip.UpperLeftCorner.Y && by1 <= clip.LowerRightCorner.Y) {
-					const SColor bg = (cnt >= 3) ? SColor(240, 232, 180, 58) : SColor(235, 58, 148, 224);
+					const float s = (float)g->driver->getScreenSize().Height / 640.f;
+					const SColor bg = (cnt >= 3) ? SColor(245, 240, 192, 68) : SColor(240, 68, 166, 240);
 					const SColor tc = (cnt >= 3) ? SColor(255, 18, 14, 10) : SColor(255, 250, 252, 255);
-					RectV((float)bx0, (float)by0, (float)bx1, (float)by1, bg, Oscuro(bg, 0.72f));
-					Contorno((float)bx0, (float)by0, (float)bx1 - 1, (float)by1 - 1, 1, SColor(240, 255, 240, 182));
+					if(!PillSDF((float)bx0, (float)by0, (float)bx1, (float)by1, bg, Oscuro(bg, 0.72f), SColor(240, 255, 244, 194), 5.5f * s, std::max(1.f, s), 0.45f)) {
+						RectV((float)bx0, (float)by0, (float)bx1, (float)by1, bg, Oscuro(bg, 0.72f));
+						Contorno((float)bx0, (float)by0, (float)bx1 - 1, (float)by1 - 1, 1, SColor(240, 255, 240, 182));
+					}
 					Texto(fMini, btxt, irr::core::recti(bx0, by0, bx1, by1), tc, true);
 				}
 			}
@@ -1164,9 +1177,10 @@ void DibujarDropdownsDeck(float dt) {
 	const float X0 = (float)R.UpperLeftCorner.X, Y0 = (float)R.UpperLeftCorner.Y;
 	const float X1 = (float)R.LowerRightCorner.X, Y1 = (float)R.LowerRightCorner.Y;
 
-	RectV(X0 + 4, Y0 + 6, X1 + 4, Y1 + 6, SColor(135, 0, 0, 0), SColor(135, 0, 0, 0));
-	RectV(X0, Y0, X1, Y1, SColor(248, 19, 23, 35), SColor(252, 12, 15, 24));
-	Contorno(X0, Y0, X1 - 1, Y1 - 1, 1, SColor(190, 224, 180, 74));
+	if(!PanelVidrio(X0, Y0, X1, Y1, SColor(218, 16, 20, 34), SColor(238, 9, 12, 22), SColor(210, 236, 192, 82), 10.f, 1.f, 0.94f)) {
+		RectV(X0, Y0, X1, Y1, SColor(248, 19, 23, 35), SColor(252, 12, 15, 24));
+		Contorno(X0, Y0, X1 - 1, Y1 - 1, 1, SColor(190, 224, 180, 74));
+	}
 
 	if(DC.popup == DP_DECKS || DC.popup == DP_BANLIST) {
 		auto* cb = (DC.popup == DP_DECKS) ? g->cbDBDecks : g->cbDBLFList;
@@ -1192,16 +1206,18 @@ void DibujarDropdownsDeck(float dt) {
 			irr::core::recti visR = itemR;
 			visR.clipAgainst(clip);
 			if(visR.getHeight() <= 0) continue;
+			const float s = (float)g->driver->getScreenSize().Height / 640.f;
 			const bool hov = !DC.dragging_pop_scroll && visR.isPointInside(DC.mouse);
-			if(i == sel)
-				RectH((float)visR.UpperLeftCorner.X, (float)visR.UpperLeftCorner.Y, (float)visR.LowerRightCorner.X, (float)visR.LowerRightCorner.Y,
-					  SColor(210, 224, 178, 68), SColor(140, 162, 120, 38));
-			else if(hov)
-				RectV((float)visR.UpperLeftCorner.X, (float)visR.UpperLeftCorner.Y, (float)visR.LowerRightCorner.X, (float)visR.LowerRightCorner.Y,
-					  SColor(200, 42, 48, 66), SColor(200, 32, 38, 52));
-			const wchar_t* s = cb->getItem(i);
-			const std::wstring lbl = (i == sel ? L"✓  " : L"    ") + std::wstring(s ? s : L"");
-			const SColor tc = (i == sel) ? SColor(255, 18, 15, 10) : SColor(240, 232, 235, 244);
+			if(i == sel || hov) {
+				const SColor top = (i == sel) ? SColor(225, 112, 92, 42) : SColor(175, 42, 50, 72);
+				const SColor bot = (i == sel) ? SColor(238, 72, 58, 26) : SColor(190, 26, 32, 50);
+				const SColor bdr = (i == sel) ? SColor(230, 240, 196, 82) : SColor(90, 150, 170, 204);
+				if(!PillSDF((float)visR.UpperLeftCorner.X, (float)visR.UpperLeftCorner.Y, (float)visR.LowerRightCorner.X, (float)visR.LowerRightCorner.Y, top, bot, bdr, 6.f * s, std::max(1.f, s), 0.35f))
+					RectV((float)visR.UpperLeftCorner.X, (float)visR.UpperLeftCorner.Y, (float)visR.LowerRightCorner.X, (float)visR.LowerRightCorner.Y, top, bot);
+			}
+			const wchar_t* sTxt = cb->getItem(i);
+			const std::wstring lbl = (i == sel ? L"✓  " : L"    ") + std::wstring(sTxt ? sTxt : L"");
+			const SColor tc = (i == sel) ? SColor(255, 255, 244, 206) : SColor(240, 232, 235, 244);
 			Texto(fMini, lbl, itemR, tc, false, &clip);
 		}
 		if(DC.pop_max_scroll > 0.f) {
@@ -1228,15 +1244,19 @@ void DibujarDropdownsDeck(float dt) {
 			Tr(L"Hand Test settings", L"Ajustes de Probar Mano"),
 			Tr(L"Advanced filters", L"Filtros avanzados")
 		};
+		const float s = (float)g->driver->getScreenSize().Height / 640.f;
 		const int rowH = (R.getHeight() - 12) / 7;
 		for(int i = 0; i < 7; ++i) {
 			const irr::core::recti ir(R.UpperLeftCorner.X + 6, R.UpperLeftCorner.Y + 6 + i * rowH, R.LowerRightCorner.X - 6, R.UpperLeftCorner.Y + 6 + (i + 1) * rowH - 2);
 			const bool hov = ir.isPointInside(DC.mouse);
 			if(hov) {
-				const SColor hc = (i == 3) ? SColor(215, 156, 42, 42) : SColor(215, 44, 52, 72);
-				RectV((float)ir.UpperLeftCorner.X, (float)ir.UpperLeftCorner.Y, (float)ir.LowerRightCorner.X, (float)ir.LowerRightCorner.Y, hc, hc);
+				const SColor top = (i == 3) ? SColor(205, 178, 52, 62) : SColor(185, 42, 50, 72);
+				const SColor bot = (i == 3) ? SColor(220, 124, 32, 40) : SColor(200, 26, 32, 50);
+				const SColor bdr = (i == 3) ? SColor(235, 248, 124, 134) : SColor(140, 236, 192, 82);
+				if(!PillSDF((float)ir.UpperLeftCorner.X, (float)ir.UpperLeftCorner.Y, (float)ir.LowerRightCorner.X, (float)ir.LowerRightCorner.Y, top, bot, bdr, 6.5f * s, std::max(1.f, s), 0.35f))
+					RectV((float)ir.UpperLeftCorner.X, (float)ir.UpperLeftCorner.Y, (float)ir.LowerRightCorner.X, (float)ir.LowerRightCorner.Y, top, bot);
 			}
-			const SColor tc = (i == 3) ? SColor(255, 248, 128, 120) : SColor(240, 234, 238, 246);
+			const SColor tc = (i == 3) ? SColor(255, 248, 146, 140) : SColor(242, 234, 238, 248);
 			Texto(fMini, items[i], irr::core::recti(ir.UpperLeftCorner.X + 10, ir.UpperLeftCorner.Y, ir.LowerRightCorner.X - 6, ir.LowerRightCorner.Y), tc, false);
 		}
 	}
@@ -1246,7 +1266,7 @@ void DibujarModalFiltroAvanzadoContenido() {
 	auto g = mainGame;
 	ConstruirChipsFiltroAvanzado();
 	const auto R = RectPopupActual();
-	Contorno((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X - 1, (float)R.LowerRightCorner.Y - 1, 1, SColor(200, 230, 184, 74));
+	(void)R;
 
 	// Cabecera y divisores
 	if(fPan)
@@ -1432,11 +1452,14 @@ void DrawModernDeckBuilder() {
 	const auto sz = g->driver->getScreenSize();
 	const float W = (float)sz.Width, H = (float)sz.Height;
 
-	RectV(0, 0, W, H, SColor(246, 11, 14, 23), SColor(252, 6, 8, 14));
-	Brillo({ W * 0.5f, 0.f }, W * 0.55f, SColor(22, 232, 184, 72));
+	const bool conBlur = shaders::HasBackdropBlur();
+	RectV(0, 0, W, H, conBlur ? SColor(156, 10, 14, 24) : SColor(246, 11, 14, 23),
+		  conBlur ? SColor(186, 6, 8, 16) : SColor(252, 6, 8, 14));
+	Brillo({ W * 0.5f, 0.f }, W * 0.55f, SColor(24, 232, 184, 72));
 
 	const auto rTop = g->Resize(0, 0, 1024, 46);
-	RectV(0, 0, W, (float)rTop.LowerRightCorner.Y, SColor(245, 15, 18, 28), SColor(245, 11, 13, 21));
+	if(!PanelVidrio(0, 0, W, (float)rTop.LowerRightCorner.Y, SColor(182, 14, 18, 30), SColor(206, 10, 13, 22), SColor(0, 0, 0, 0), 0.f, 1.f, 0.72f))
+		RectV(0, 0, W, (float)rTop.LowerRightCorner.Y, SColor(245, 15, 18, 28), SColor(245, 11, 13, 21));
 	RectH(0, (float)rTop.LowerRightCorner.Y - 1, W, (float)rTop.LowerRightCorner.Y, SColor(90, 224, 180, 74), SColor(35, 224, 180, 74));
 
 	if(g->is_siding && fPan)
@@ -1451,16 +1474,20 @@ void DrawModernDeckBuilder() {
 		PintarPillRect(b.rect, b.label, b.accent, b.primary, b.active, !bloqueado && b.rect.isPointInside(DC.mouse));
 
 	if(!bloqueado) {
+		const float s = (float)g->driver->getScreenSize().Height / 640.f;
 		const auto rs = g->Resize(743, 61, 939, 87);
-		Contorno((float)rs.UpperLeftCorner.X, (float)rs.UpperLeftCorner.Y, (float)rs.LowerRightCorner.X - 1, (float)rs.LowerRightCorner.Y - 1, 1, SColor(145, 224, 180, 74));
+		if(!PillSDF((float)rs.UpperLeftCorner.X, (float)rs.UpperLeftCorner.Y, (float)rs.LowerRightCorner.X, (float)rs.LowerRightCorner.Y,
+					SColor(0, 0, 0, 0), SColor(0, 0, 0, 0), SColor(165, 236, 192, 82), 6.f * s, std::max(1.f, s), 0.15f))
+			Contorno((float)rs.UpperLeftCorner.X, (float)rs.UpperLeftCorner.Y, (float)rs.LowerRightCorner.X - 1, (float)rs.LowerRightCorner.Y - 1, 1, SColor(145, 224, 180, 74));
 	}
 
 	// Fondo de modales que alojan inputs Irrlicht (se pinta antes de DrawGUI para que el EditBox quede encima)
 	if(!HayModalEDOProAbierto() && (DC.popup == DP_SAVE_AS || DC.popup == DP_RENAME || DC.popup == DP_ADV_FILTER)) {
 		RectV(0, 0, W, H, SColor(165, 4, 6, 12), SColor(190, 4, 6, 12));
 		const auto R = RectPopupActual();
-		RectV((float)R.UpperLeftCorner.X + 4, (float)R.UpperLeftCorner.Y + 6, (float)R.LowerRightCorner.X + 4, (float)R.LowerRightCorner.Y + 6, SColor(140, 0, 0, 0), SColor(140, 0, 0, 0));
-		RectV((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X, (float)R.LowerRightCorner.Y, SColor(248, 17, 21, 33), SColor(252, 11, 14, 22));
+		if(!PanelVidrio((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X, (float)R.LowerRightCorner.Y,
+						SColor(212, 15, 19, 34), SColor(235, 9, 12, 22), SColor(215, 236, 192, 82), 12.f, 1.f, 0.96f))
+			RectV((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X, (float)R.LowerRightCorner.Y, SColor(248, 17, 21, 33), SColor(252, 11, 14, 22));
 	}
 
 	if(g->deckBuilder.is_draging && g->deckBuilder.dragging_pointer)
@@ -1479,8 +1506,6 @@ void DrawDeckOverlay() {
 		if(DC.popup == DP_DECKS || DC.popup == DP_BANLIST || DC.popup == DP_MORE) {
 			DibujarDropdownsDeck(dt);
 		} else if(DC.popup == DP_SAVE_AS || DC.popup == DP_RENAME) {
-			const auto R = RectPopupActual();
-			Contorno((float)R.UpperLeftCorner.X, (float)R.UpperLeftCorner.Y, (float)R.LowerRightCorner.X - 1, (float)R.LowerRightCorner.Y - 1, 1, SColor(210, 232, 184, 74));
 			const std::wstring titulo = (DC.popup == DP_SAVE_AS) ? Tr(L"Save deck as...", L"Guardar mazo como...") : Tr(L"Rename deck", L"Renombrar mazo");
 			if(fPan)
 				Texto(fPan, titulo, g->Resize(372, 250, 652, 278), SColor(255, 246, 238, 212), false);
@@ -1503,10 +1528,13 @@ void DrawDeckOverlay() {
 		const int cx = (int)sz.Width / 2;
 		const int y0 = g->ResizeY(54);
 		const irr::core::recti tr(cx - tw / 2, y0, cx + tw / 2, y0 + g->Scale(28));
-		RectV((float)tr.UpperLeftCorner.X, (float)tr.UpperLeftCorner.Y, (float)tr.LowerRightCorner.X, (float)tr.LowerRightCorner.Y,
-			  SColor((irr::u32)(235 * a), 26, 32, 46), SColor((irr::u32)(240 * a), 16, 20, 30));
-		Contorno((float)tr.UpperLeftCorner.X, (float)tr.UpperLeftCorner.Y, (float)tr.LowerRightCorner.X - 1, (float)tr.LowerRightCorner.Y - 1, 1,
-				 SColor((irr::u32)(220 * a), 232, 184, 72));
+		if(!PanelVidrio((float)tr.UpperLeftCorner.X, (float)tr.UpperLeftCorner.Y, (float)tr.LowerRightCorner.X, (float)tr.LowerRightCorner.Y,
+						SColor(210, 22, 28, 44), SColor(232, 12, 16, 28), SColor(220, 240, 196, 82), 12.f, a, 0.90f)) {
+			RectV((float)tr.UpperLeftCorner.X, (float)tr.UpperLeftCorner.Y, (float)tr.LowerRightCorner.X, (float)tr.LowerRightCorner.Y,
+				  SColor((irr::u32)(235 * a), 26, 32, 46), SColor((irr::u32)(240 * a), 16, 20, 30));
+			Contorno((float)tr.UpperLeftCorner.X, (float)tr.UpperLeftCorner.Y, (float)tr.LowerRightCorner.X - 1, (float)tr.LowerRightCorner.Y - 1, 1,
+					 SColor((irr::u32)(220 * a), 232, 184, 72));
+		}
 		Texto(fMini, DC.toast_msg, tr, SColor((irr::u32)(255 * a), 248, 244, 232), true);
 	}
 }
@@ -1820,3 +1848,6 @@ bool DeckEvent(const irr::SEvent& ev) {
 	}
 	return false;
 }
+
+} // namespace fino
+} // namespace ygo

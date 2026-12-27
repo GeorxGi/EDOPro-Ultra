@@ -82,7 +82,7 @@ static inline irr::video::E_DRIVER_TYPE getDefaultDriver([[maybe_unused]] irr::E
 std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs) {
 	irr::SIrrlichtCreationParameters params{};
 	params.AntiAlias = configs->antialias;
-	params.Vsync = (!EDOPRO_MACOS) && configs->vsync;
+	params.Vsync = configs->vsync;
 #if (IRRLICHT_VERSION_MAJOR==1 && IRRLICHT_VERSION_MINOR==9)
 	// This correspond to the program's class name, used by window managers and
 	// desktop environments to group multiple instances with their desktop file
@@ -132,6 +132,9 @@ std::shared_ptr<irr::IrrlichtDevice> GUIUtils::CreateDevice(GameConfig* configs)
 	const auto driver = device->getVideoDriver();
 	if(!driver)
 		throw std::runtime_error("Failed to create video driver!");
+#if EDOPRO_MACOS
+	GUIUtils::ToggleSwapInterval(driver, configs->vsync);
+#endif
 	Utils::irrTimer = device->getTimer();
 #if EDOPRO_ANDROID
 	auto filesystem = device->getFileSystem();
@@ -197,6 +200,25 @@ void GUIUtils::ChangeCursor(std::shared_ptr<irr::IrrlichtDevice>& device, /*irr:
 	if (cursor->getActiveIcon() != icon) {
 		cursor->setActiveIcon(icon);
 	}
+#endif
+}
+
+void GUIUtils::SyncCursor(std::shared_ptr<irr::IrrlichtDevice>& device, bool wantIBeam) {
+#if !EDOPRO_ANDROID && !EDOPRO_IOS
+	if(!device)
+		return;
+	auto* cur = device->getCursorControl();
+	if(!cur)
+		return;
+	const auto active = cur->getActiveIcon();
+	if(active == irr::gui::ECI_WAIT)
+		return;
+	const auto desired = wantIBeam ? irr::gui::ECI_IBEAM : irr::gui::ECI_NORMAL;
+	if(active != desired)
+		cur->setActiveIcon(desired);
+#if EDOPRO_MACOS
+	EDOPRO_SyncCursor(wantIBeam);
+#endif
 #endif
 }
 
@@ -396,6 +418,12 @@ inline auto SetSwapInterval(T* driver, int interval) -> decltype(driver->setVsyn
 	driver->setVsync(!!interval);
 }
 void GUIUtils::ToggleSwapInterval(irr::video::IVideoDriver* driver, int interval) {
+#if EDOPRO_MACOS
+	if(driver) {
+		const auto& vd = driver->getExposedVideoData();
+		EDOPRO_SetSwapInterval(vd.OpenGLOSX.Context, interval);
+	}
+#endif
 	SetSwapInterval(driver, interval);
 }
 

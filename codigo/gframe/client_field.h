@@ -7,6 +7,7 @@
 #include <IEventReceiver.h>
 #include <vector3d.h>
 #include <vector2d.h>
+#include <rect.h>
 
 namespace ygo {
 
@@ -107,6 +108,8 @@ public:
 	void ReplaySwap();
 	void RefreshAllCards();
 	void RefreshHandHitboxes();
+	static irr::core::recti GetHandCardScreenRect(ClientCard* pcard);
+	static irr::core::recti GetHandCardHitbox(ClientCard* pcard);
 
 	void GetChainDrawCoordinates(uint8_t controler, uint8_t location, uint32_t sequence, irr::core::vector3df* t);
 	void GetCardDrawCoordinates(ClientCard* pcard, irr::core::vector3df* t, irr::core::vector3df* r, bool setTrans = false);

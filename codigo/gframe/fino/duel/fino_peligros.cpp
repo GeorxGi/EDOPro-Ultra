@@ -1,3 +1,9 @@
+#include "../fino_internal.h"
+#include "utils.h"
+
+namespace ygo {
+namespace fino {
+
 // EDOPro Fino: insignias de peligros y lupa del mazo (se incluye dentro de namespace fino en fino_fx.cpp)
 //  - Arriba a la derecha: insignias con lo que hay en el campo que te puede frenar (del rival y tuyo),
 //    leyendo el texto de las cartas boca arriba. Al pasar el raton se marca en amarillo cada carta.
@@ -642,3 +648,6 @@ bool PeligroResaltado(const ClientCard* c) {
 			return true;
 	return false;
 }
+
+} // namespace fino
+} // namespace ygo

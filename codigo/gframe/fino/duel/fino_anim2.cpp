@@ -1,3 +1,9 @@
+#include "../fino_internal.h"
+#include "utils.h"
+
+namespace ygo {
+namespace fino {
+
 // ============================================================================
 // Animaciones del duelo, segunda tanda (se incluye despues de fino_anim.inc):
 // rotura al destruir, electricidad al negar, objetivo azul, barajar, revelar,
@@ -83,16 +89,11 @@ void CrearRotura(const RoturaPend& rp) {
 	roturas.push_back(r);
 	// chispas blancas
 	for(int k = 0; k < 26; ++k) {
-		Particula pt{};
-		pt.pos = r.m;
 		const float ang = azar(0, irr::core::PI * 2), v = azar(0.25f, 0.8f) * r.alto / 160.f;
-		pt.vel = vector2df(std::cos(ang) * v, std::sin(ang) * v);
-		pt.vida = pt.vida_max = azar(350, 700);
-		pt.tam = r.alto * azar(0.05f, 0.1f);
-		pt.gravedad = 0.0012f * r.alto / 160.f;
-		pt.color = SColor(255, 255, 240, 200);
-		pt.raya = true;
-		E.particulas.push_back(pt);
+		AgregarParticula(
+			r.m, vector2df(std::cos(ang) * v, std::sin(ang) * v),
+			azar(350, 700), r.alto * azar(0.05f, 0.1f), 0.0012f * r.alto / 160.f,
+			SColor(255, 255, 240, 200), true);
 	}
 }
 
@@ -395,11 +396,15 @@ void DibujarPersistentes() {
 }
 
 // ---------------------------------------------------------------------------
-// fases: botones redondos pegados al tablero, a la derecha
+// fases: piedras 3D incrustadas en el borde derecho del tablero + tooltip Glassmorphism 2D
 uint16_t fase_actual = 0;
 struct DiscoFase { vector2df c; float r; irr::gui::IGUIButton* boton; };
 DiscoFase discos[6];
 int fase_apretada = -1;
+float fase_hover[6] = {};
+int fase_hover_idx = -1;
+int fase_tip_idx = -1;
+float fase_tip_a = 0.f;
 const wchar_t* const NOMBRES_FASE[6] = { L"DP", L"SP", L"M1", L"BP", L"M2", L"EP" };
 
 int IndiceFase(uint16_t f) {
@@ -413,97 +418,425 @@ int IndiceFase(uint16_t f) {
 }
 
 bool FaseUsable(int i) {
+	if(i < 0 || i >= 6)
+		return false;
 	auto b = discos[i].boton;
 	return b && b->isVisible() && b->isEnabled();
+}
+
+SColor ColorFase(int i) {
+	switch(i) {
+	case 0: return SColor(255, 84, 204, 248);  // DP: cian robo
+	case 1: return SColor(255, 146, 170, 248); // SP: indigo espera
+	case 2: return SColor(255, 242, 196, 72);  // M1: oro principal
+	case 3: return SColor(255, 242, 88, 86);   // BP: carmesi batalla
+	case 4: return SColor(255, 244, 162, 66);  // M2: ambar principal 2
+	case 5: return SColor(255, 186, 148, 248); // EP: violeta final
+	default: return SColor(255, 232, 192, 80);
+	}
+}
+
+SColor MezclaFase(SColor a, SColor b, float k) {
+	k = clamp01(k);
+	return SColor(
+		(irr::u32)(a.getAlpha() + (b.getAlpha() - a.getAlpha()) * k),
+		(irr::u32)(a.getRed() + (b.getRed() - a.getRed()) * k),
+		(irr::u32)(a.getGreen() + (b.getGreen() - a.getGreen()) * k),
+		(irr::u32)(a.getBlue() + (b.getBlue() - a.getBlue()) * k));
+}
+
+bool HayBloqueoTooltipFase() {
+	auto g = mainGame;
+	if(!g || !g->dInfo.isInDuel)
+		return true;
+	auto vis = [](irr::gui::IGUIElement* el) { return el && el->isVisible(); };
+	if(vis(g->wQuery) || vis(g->wOptions) || vis(g->wCardSelect) || vis(g->wCardDisplay) ||
+	   vis(g->wPosSelect) || vis(g->wHand) || vis(g->wFTSelect) || vis(g->wMessage) || vis(g->wCmdMenu))
+		return true;
+	if(MusicaAbierta() || PestanaLegacyAbierta() || LogAbierto() || AjustesAbierto() || IsSettingsOpen() || IsFileSaveOpen())
+		return true;
+	return false;
+}
+
+int DiscoBajo(irr::core::vector2di p) {
+	for(int i = 0; i < 6; ++i) {
+		const auto& d = discos[i];
+		const float hitR = d.r * 1.18f;
+		if(d.r > 0 && (p.X - d.c.X) * (p.X - d.c.X) + (p.Y - d.c.Y) * (p.Y - d.c.Y) <= hitR * hitR)
+			return i;
+	}
+	return -1;
 }
 
 void DibujarFases() {
 	auto g = mainGame;
 	OcultarOriginal(g->wPhase);
 	const int actual = IndiceFase(fase_actual);
+	const auto& dinfo = g->dInfo;
+	const bool turno_mio = (dinfo.turn % 2 && dinfo.isFirst) || (!(dinfo.turn % 2) && !dinfo.isFirst);
 	const auto raton = g->device->getCursorControl()->getPosition();
+	const bool bloq = HayBloqueoTooltipFase();
 	irr::gui::IGUIButton* botones[6] = { nullptr, nullptr, nullptr, g->btnBP, g->btnM2, g->btnEP };
-	const float seg = reloj / 1000.f;
+	const float dt = (float)std::min<uint32_t>(g->delta_time, 50);
+	const float seg = TiempoSegundos();
+
+	// 1) Proyectar posiciones 3D de las 6 piedras sobre el borde derecho del tablero
+	vector2df qs[6][4];
+	vector2df cs[6];
+	float rads[6] = {};
+	const float x = 8.38f, r = 0.26f;
 	for(int i = 0; i < 6; ++i) {
-		const float x = 8.38f, y = -1.6f + i * 0.64f, r = 0.25f;
-		const vector2df q[4] = { Pantalla({ x - r, y - r, 0.02f }), Pantalla({ x + r, y - r, 0.02f }), Pantalla({ x - r, y + r, 0.02f }), Pantalla({ x + r, y + r, 0.02f }) };
-		const vector2df c = Centro(q);
-		const float rad = std::fabs(q[1].X - q[0].X) * 0.5f;
-		discos[i] = { c, rad, botones[i] };
-		const bool usable = FaseUsable(i) && i != actual;
-		const bool encima = usable && (raton.X - c.X) * (raton.X - c.X) + (raton.Y - c.Y) * (raton.Y - c.Y) < rad * rad;
-		auto Escalar = [&](float k, vector2df o[4]) { for(int j = 0; j < 4; ++j) o[j] = c + (q[j] - c) * k; };
+		const float y = -1.6f + i * 0.64f;
+		qs[i][0] = Pantalla({ x - r, y - r, 0.02f });
+		qs[i][1] = Pantalla({ x + r, y - r, 0.02f });
+		qs[i][2] = Pantalla({ x - r, y + r, 0.02f });
+		qs[i][3] = Pantalla({ x + r, y + r, 0.02f });
+		cs[i] = Centro(qs[i]);
+		rads[i] = std::fabs(qs[i][1].X - qs[i][0].X) * 0.5f;
+		discos[i] = { cs[i], rads[i], botones[i] };
+	}
+
+	fase_hover_idx = bloq ? -1 : DiscoBajo(raton);
+
+	// 2) Riel 3D incrustado que conecta las 6 piedras y muestra el progreso del turno
+	{
+		const float rw = 0.052f;
+		const vector2df riel[4] = {
+			Pantalla({ x - rw, -1.6f, 0.015f }), Pantalla({ x + rw, -1.6f, 0.015f }),
+			Pantalla({ x - rw,  1.6f, 0.015f }), Pantalla({ x + rw,  1.6f, 0.015f })
+		};
+		Quad(tBlanco, riel, SColor(195, 10, 12, 20), false);
+		const float rwIn = 0.022f;
+		const vector2df lineaBase[4] = {
+			Pantalla({ x - rwIn, -1.6f, 0.016f }), Pantalla({ x + rwIn, -1.6f, 0.016f }),
+			Pantalla({ x - rwIn,  1.6f, 0.016f }), Pantalla({ x + rwIn,  1.6f, 0.016f })
+		};
+		Quad(tBlanco, lineaBase, SColor(125, 78, 92, 124), false);
+
+		if(actual > 0) {
+			const float yFin = -1.6f + actual * 0.64f;
+			const float rwProg = 0.028f;
+			const vector2df prog[4] = {
+				Pantalla({ x - rwProg, -1.6f, 0.017f }), Pantalla({ x + rwProg, -1.6f, 0.017f }),
+				Pantalla({ x - rwProg,  yFin, 0.017f }), Pantalla({ x + rwProg,  yFin, 0.017f })
+			};
+			const SColor cProg = turno_mio ? SColor(225, 240, 194, 74) : SColor(225, 232, 82, 74);
+			Quad(tBlanco, prog, cProg, false);
+			Quad(tBlanco, prog, escala(cProg, 0.45f), true);
+		}
+	}
+
+	// 3) Dibujar cada piedra 3D con color semantico, contraste claro y feedback tactil
+	for(int i = 0; i < 6; ++i) {
+		const vector2df c = cs[i];
+		const float rad = rads[i];
+		const bool esActual = (i == actual);
+		const bool usable = FaseUsable(i) && !esActual;
+		const bool pasada = (actual >= 0 && i < actual);
+		const bool encima = (fase_hover_idx == i);
+		const bool apretada = (fase_apretada == i && encima && usable);
+
+		fase_hover[i] = clamp01(fase_hover[i] + (encima ? dt / 65.f : -dt / 130.f));
+		const float hv = easeOutCubic(fase_hover[i]);
+		const float scaleHover = 1.f + (usable ? 0.11f : 0.05f) * hv - (apretada ? 0.07f : 0.f);
+		const SColor acento = ColorFase(i);
+		const SColor auraTurno = turno_mio ? acento : MezclaFase(acento, SColor(255, 235, 68, 64), 0.55f);
+
+		auto Escalar = [&](float k, vector2df o[4]) {
+			const float kk = k * scaleHover;
+			for(int j = 0; j < 4; ++j)
+				o[j] = c + (qs[i][j] - c) * kk;
+		};
 		vector2df o[4];
+
 		if(auto tm = TexMedalla("fase_" + std::to_string(i))) {
-			// medalla de la fase, acostada sobre el campo
 			alfa_textura = true;
 			Escalar(1.24f, o);
-			Quad(tDisco, o, SColor(170, 0, 0, 0), false);
+			Quad(tDisco, o, SColor(175, 0, 0, 0), false);
 			alfa_textura = false;
-			if(i == actual) {
-				const float lat = 0.6f + 0.4f * std::sin(seg * 4.f);
-				Brillo(c, rad * 4.2f, escala(SColor(255, 255, 190, 50), 0.55f * lat));
-				for(int k = 0; k < 9; ++k) {
-					const float f = std::fmod(seg * 0.7f + k / 9.f, 1.f);
-					const float ox = std::sin(k * 2.3f + seg) * rad * 0.8f;
-					Brillo(vector2df(c.X + ox, c.Y - f * rad * 2.6f), rad * 0.35f, escala(SColor(255, 255, 220, 120), std::sin(f * irr::core::PI)));
+			if(esActual) {
+				const float lat = 0.62f + 0.38f * std::sin(seg * 3.8f);
+				Brillo(c, rad * 4.3f, escala(auraTurno, 0.55f * lat));
+				for(int k = 0; k < 8; ++k) {
+					const float f = std::fmod(seg * 0.68f + k / 8.f, 1.f);
+					const float ox = std::sin(k * 2.3f + seg * 1.2f) * rad * 0.78f;
+					Brillo(vector2df(c.X + ox, c.Y - f * rad * 2.5f), rad * 0.34f, escala(auraTurno, std::sin(f * irr::core::PI)));
 				}
-			} else if(encima)
-				Brillo(c, rad * 3.f, escala(SColor(255, 255, 196, 60), 0.45f));
-			Escalar(i == actual ? 1.22f : 1.12f, o);
+			} else if(hv > 0.02f) {
+				Brillo(c, rad * 3.1f, escala(acento, (usable ? 0.50f : 0.24f) * hv));
+			}
+			Escalar(esActual ? 1.22f : 1.12f, o);
 			alfa_textura = true;
-			const irr::u32 v = i == actual || encima ? 255 : (usable ? 205 : 110);
+			const irr::u32 v = esActual || (usable && encima) ? 255 : (usable ? 215 : 120);
 			Quad(tm, o, SColor(255, v, v, v), false);
-			if(i == actual)
-				Quad(tm, o, escala(SColor(255, 255, 255, 255), 0.18f + 0.12f * std::sin(seg * 4.f)), true);
+			if(esActual)
+				Quad(tm, o, escala(SColor(255, 255, 255, 255), 0.16f + 0.10f * std::sin(seg * 3.8f)), true);
 			alfa_textura = false;
 			continue;
 		}
-		// base hundida y aro de acero
+
+		// Sombra / hueco incrustado en el tablero
 		alfa_textura = true;
-		Escalar(1.22f, o);
-		Quad(tDisco, o, SColor(255, 8, 8, 10), false);
-		Escalar(1.12f, o);
-		Quad(tAro, o, SColor(255, 170, 172, 178), false);
-		Escalar(0.96f, o);
-		if(i == actual) {
-			Quad(tDisco, o, SColor(255, 245, 185, 35), false);
+		Escalar(1.28f, o);
+		Quad(tDisco, o, SColor(225, 5, 7, 13), false);
+
+		// Halo detras de la piedra
+		if(esActual) {
+			const float lat = 0.60f + 0.40f * std::sin(seg * 3.6f);
 			alfa_textura = false;
-			Escalar(0.6f, o);
-			Quad(tDisco, o, escala(SColor(255, 255, 245, 190), 0.55f), true);
-			const float lat = 0.6f + 0.4f * std::sin(seg * 4.f);
-			Brillo(c, rad * 4.2f, escala(SColor(255, 255, 190, 50), 0.5f * lat));
-			// aro dorado que respira alrededor
-			Escalar(1.2f + 0.35f * (1 - lat), o);
-			Quad(tAro, o, escala(SColor(255, 255, 196, 50), 0.55f * lat), true);
-			// particulas doradas que suben
-			for(int k = 0; k < 9; ++k) {
-				const float f = std::fmod(seg * 0.7f + k / 9.f, 1.f);
-				const float ox = std::sin(k * 2.3f + seg) * rad * 0.8f;
-				Brillo(vector2df(c.X + ox, c.Y - f * rad * 2.6f), rad * 0.35f, escala(SColor(255, 255, 220, 120), std::sin(f * irr::core::PI)));
-			}
-		} else {
-			Quad(tDisco, o, encima ? SColor(255, 120, 122, 128) : (usable ? SColor(255, 88, 90, 96) : SColor(255, 52, 53, 57)), false);
+			Brillo(c, rad * 4.4f, escala(auraTurno, 0.52f * lat));
+			Escalar(1.22f + 0.30f * (1.f - lat), o);
+			Quad(tAro, o, escala(auraTurno, 0.52f * lat), true);
+			alfa_textura = true;
+		} else if(usable) {
+			const float inv = 0.55f + 0.45f * std::sin(seg * 2.6f + i * 0.8f);
 			alfa_textura = false;
-			Escalar(0.55f, o);
-			Quad(tDisco, o, escala(SColor(255, 255, 255, 255), 0.08f), true);
+			Brillo(c, rad * (2.6f + 0.9f * hv), escala(acento, 0.14f * inv + 0.42f * hv));
+			alfa_textura = true;
+		} else if(hv > 0.02f) {
+			alfa_textura = false;
+			Brillo(c, rad * 2.5f, escala(acento, 0.22f * hv));
+			alfa_textura = true;
 		}
+
+		// Aro metalico exterior con color semantico segun estado
+		Escalar(1.16f, o);
+		SColor ringCol;
+		if(esActual)
+			ringCol = turno_mio ? SColor(255, 255, 236, 152) : SColor(255, 255, 146, 128);
+		else if(usable)
+			ringCol = MezclaFase(SColor(235, acento.getRed(), acento.getGreen(), acento.getBlue()), SColor(255, 255, 250, 230), hv * 0.55f);
+		else if(pasada)
+			ringCol = MezclaFase(SColor(185, 114, 118, 138), acento, 0.25f + 0.35f * hv);
+		else
+			ringCol = MezclaFase(SColor(175, 86, 98, 124), acento, 0.35f * hv);
+		Quad(tAro, o, ringCol, false);
+
+		// Nucleo de la piedra
+		Escalar(0.98f, o);
+		if(esActual) {
+			const SColor coreCol = turno_mio ? acento : MezclaFase(acento, SColor(255, 224, 58, 54), 0.58f);
+			Quad(tDisco, o, coreCol, false);
+			alfa_textura = false;
+			Escalar(0.66f, o);
+			Quad(tDisco, o, escala(SColor(255, 255, 250, 215), 0.42f), true);
+			// Motas luminosas ascendentes
+			for(int k = 0; k < 7; ++k) {
+				const float f = std::fmod(seg * 0.65f + k / 7.f, 1.f);
+				const float ox = std::sin(k * 2.3f + seg * 1.1f) * rad * 0.78f;
+				Brillo(vector2df(c.X + ox, c.Y - f * rad * 2.4f), rad * 0.32f, escala(auraTurno, std::sin(f * irr::core::PI) * 0.85f));
+			}
+		} else if(usable) {
+			const SColor idleCore(248,
+				(irr::u32)(22 + acento.getRed() * 0.20f),
+				(irr::u32)(25 + acento.getGreen() * 0.20f),
+				(irr::u32)(38 + acento.getBlue() * 0.20f));
+			const SColor hovCore(255,
+				(irr::u32)(36 + acento.getRed() * 0.52f),
+				(irr::u32)(38 + acento.getGreen() * 0.52f),
+				(irr::u32)(48 + acento.getBlue() * 0.52f));
+			Quad(tDisco, o, MezclaFase(idleCore, hovCore, hv), false);
+			alfa_textura = false;
+			Escalar(0.62f, o);
+			Quad(tDisco, o, escala(SColor(255, 255, 255, 255), 0.10f + 0.14f * hv), true);
+		} else {
+			const SColor baseCore = pasada
+				? SColor(242, 24, 28, 42)
+				: SColor(236, 17, 21, 33);
+			const SColor hovMuted(246,
+				(irr::u32)(24 + acento.getRed() * 0.16f),
+				(irr::u32)(27 + acento.getGreen() * 0.16f),
+				(irr::u32)(40 + acento.getBlue() * 0.16f));
+			Quad(tDisco, o, MezclaFase(baseCore, hovMuted, hv), false);
+			alfa_textura = false;
+			Escalar(0.54f, o);
+			Quad(tDisco, o, escala(SColor(255, 255, 255, 255), 0.06f + 0.06f * hv), true);
+		}
+
+		// Etiqueta nitida centrada (alto contraste en todos los estados)
 		if(fMini) {
-			const std::wstring s = NOMBRES_FASE[i];
-			const int w = AnchoTexto(fMini, s);
-			const SColor ct = i == actual ? SColor(255, 40, 28, 5) : (usable ? SColor(255, 235, 235, 238) : SColor(255, 150, 150, 155));
-			fMini->drawustring(irr::core::ustring(s.c_str()), irr::core::recti((int)(c.X - w / 2.f), (int)(c.Y - rad), (int)(c.X + w / 2.f + 2), (int)(c.Y + rad)), ct, false, true);
+			const std::wstring lbl = NOMBRES_FASE[i];
+			const bool fondoClaro = esActual && (i != 3) && turno_mio;
+			SColor ct;
+			if(esActual)
+				ct = fondoClaro ? SColor(255, 26, 18, 6) : SColor(255, 255, 252, 248);
+			else if(usable)
+				ct = MezclaFase(SColor(250, 236, 240, 252), SColor(255, 255, 254, 244), hv);
+			else if(pasada)
+				ct = MezclaFase(SColor(200, 152, 162, 186), SColor(235, 218, 224, 240), hv);
+			else
+				ct = MezclaFase(SColor(175, 130, 140, 164), SColor(230, 210, 218, 238), hv);
+			const irr::core::recti tr((int)(c.X - rad * 1.15f), (int)(c.Y - rad * 0.95f), (int)(c.X + rad * 1.15f), (int)(c.Y + rad * 0.95f));
+			Texto(fMini, lbl, tr, ct, true);
 		}
 	}
 }
 
-int DiscoBajo(irr::core::vector2di p) {
-	for(int i = 0; i < 6; ++i) {
-		const auto& d = discos[i];
-		if(d.r > 0 && (p.X - d.c.X) * (p.X - d.c.X) + (p.Y - d.c.Y) * (p.Y - d.c.Y) < d.r * d.r)
-			return i;
+void DibujarTooltipFases(float dt) {
+	auto g = mainGame;
+	if(!g || !g->dInfo.isInDuel) {
+		fase_tip_a = 0.f;
+		fase_tip_idx = -1;
+		return;
 	}
-	return -1;
+	const bool mostrar = (fase_hover_idx >= 0 && fase_hover_idx < 6 && !HayBloqueoTooltipFase());
+	if(mostrar) {
+		fase_tip_idx = fase_hover_idx;
+		fase_tip_a = clamp01(fase_tip_a + dt / 95.f);
+	} else {
+		fase_tip_a = clamp01(fase_tip_a - dt / 115.f);
+		if(fase_tip_a <= 0.005f)
+			fase_tip_idx = -1;
+	}
+	if(fase_tip_idx < 0 || fase_tip_a <= 0.01f)
+		return;
+
+	FuentesHUD();
+	if(!fMini)
+		return;
+
+	const int i = fase_tip_idx;
+	const auto& d = discos[i];
+	if(d.r <= 1.f)
+		return;
+
+	const auto sz = g->driver->getScreenSize();
+	const float W = (float)sz.Width, H = (float)sz.Height, s = H / 640.f;
+	const float a = easeOutCubic(fase_tip_a);
+	const int actual = IndiceFase(fase_actual);
+	const auto& dinfo = g->dInfo;
+	const bool turno_mio = (dinfo.turn % 2 && dinfo.isFirst) || (!(dinfo.turn % 2) && !dinfo.isFirst);
+	const bool esActual = (i == actual);
+	const bool usable = FaseUsable(i) && !esActual;
+	const bool pasada = (actual >= 0 && i < actual);
+	const SColor acento = ColorFase(i);
+
+	std::wstring titulo, ayuda;
+	switch(i) {
+	case 0:
+		titulo = Tr(L"Draw Phase  (DP)", L"Fase de Robo  (DP)");
+		ayuda = Tr(
+			L"Turn player draws 1 card from their Deck (skipped on Turn 1). Quick Effects can respond afterward.",
+			L"El jugador en turno roba 1 carta de su Mazo (se omite en el Turno 1). Luego se pueden encadenar efectos rápidos.");
+		break;
+	case 1:
+		titulo = Tr(L"Standby Phase  (SP)", L"Fase de Espera  (SP)");
+		ayuda = Tr(
+			L"No normal plays here; maintenance costs and effects that trigger 'during the Standby Phase' resolve now.",
+			L"Aquí no se invoca ni ataca; se resuelven costos de mantenimiento y efectos que ocurren 'durante la Standby Phase'.");
+		break;
+	case 2:
+		titulo = Tr(L"Main Phase 1  (M1)", L"Fase Principal 1  (M1)");
+		ayuda = Tr(
+			L"Summon or Set monsters (1 Normal Summon/turn), activate Spells, Set Traps, and change battle positions.",
+			L"Invoca o coloca monstruos (1 Invocación Normal por turno), activa Mágicas, coloca Trampas y cambia posiciones.");
+		break;
+	case 3:
+		titulo = Tr(L"Battle Phase  (BP)", L"Fase de Batalla  (BP)");
+		ayuda = Tr(
+			L"Attack opponent's monsters or LP directly with Attack Position monsters. Unavailable on Turn 1.",
+			L"Ataca monstruos rivales o sus LP directo con monstruos en Ataque. No está disponible en el Turno 1.");
+		break;
+	case 4:
+		titulo = Tr(L"Main Phase 2  (M2)", L"Fase Principal 2  (M2)");
+		ayuda = Tr(
+			L"After Battle, reinforce your board: Summon (if unused), Set defensive Traps, or perform Extra Deck Summons.",
+			L"Tras combatir, refuerza tu campo: invoca (si no usaste tu Normal), coloca Trampas defensivas o haz invocaciones del Extra.");
+		break;
+	default:
+		titulo = Tr(L"End Phase  (EP)", L"Fase Final  (EP)");
+		ayuda = Tr(
+			L"Pass the turn to your opponent. End-of-turn effects resolve and hand size is adjusted down to 6 cards.",
+			L"Pasa el turno a tu rival. Se resuelven efectos de fin de turno y descartas si tienes más de 6 cartas en mano.");
+		break;
+	}
+
+	std::wstring badge;
+	SColor badgeCol;
+	if(esActual) {
+		badge = Tr(L"Active Now", L"Fase actual");
+		badgeCol = turno_mio ? acento : SColor(255, 236, 86, 82);
+	} else if(usable) {
+		badge = Tr(L"Click to enter", L"Clic para pasar");
+		badgeCol = SColor(255, 76, 214, 152);
+	} else if(pasada) {
+		badge = Tr(L"Completed", L"Completada");
+		badgeCol = SColor(255, 140, 154, 184);
+	} else if(!turno_mio) {
+		badge = Tr(L"Opponent's Turn", L"Turno rival");
+		badgeCol = SColor(255, 224, 96, 98);
+	} else if(i == 3 && dinfo.turn == 1) {
+		badge = Tr(L"No Turn 1 Battle", L"Sin batalla T1");
+		badgeCol = SColor(255, 224, 134, 86);
+	} else {
+		badge = Tr(L"Locked", L"No disponible");
+		badgeCol = SColor(255, 136, 148, 178);
+	}
+
+	const float tipW = std::min(W * 0.42f, 296.f * s);
+	const float padX = 12.f * s, padY = 9.f * s;
+	const float textXOff = padX + 5.f * s;
+	const float lh = 16.f * s;
+	const float hdrH = 20.f * s;
+	const auto lineas = Envolver(fMini, ayuda, (int)(tipW - textXOff - padX));
+	const float tipH = padY * 2.f + hdrH + 5.f * s + (float)lineas.size() * lh;
+
+	// Posicionar limpio a la izquierda de la piedra con animacion suave
+	const float slideX = (1.f - a) * 6.f * s;
+	float x1 = d.c.X - d.r * 1.48f - 10.f * s + slideX;
+	float x0 = x1 - tipW;
+	if(x0 < 8.f * s) {
+		x0 = 8.f * s;
+		x1 = x0 + tipW;
+	}
+	float y0 = d.c.Y - tipH * 0.5f;
+	y0 = std::max(60.f * s, std::min(y0, H - tipH - 12.f * s));
+	const float y1 = y0 + tipH;
+
+	// Panel Glassmorphism GPU con borde semantico
+	const SColor bdrCol((irr::u32)(195 * a), acento.getRed(), acento.getGreen(), acento.getBlue());
+	if(!PanelVidrio(x0, y0, x1, y1, SColor(200, 13, 17, 30), SColor(230, 8, 11, 20), bdrCol, 11.f, a, 0.94f)) {
+		RectV(x0, y0, x1, y1, SColor((irr::u32)(238 * a), 14, 18, 30), SColor((irr::u32)(248 * a), 8, 10, 18));
+		Contorno(x0, y0, x1 - 1, y1 - 1, 1, bdrCol);
+	}
+
+	// Barra de acento vertical izquierda
+	if(!PillSDF(x0 + 5.f * s, y0 + 8.f * s, x0 + 8.f * s, y1 - 8.f * s, acento, Oscuro(acento, 0.72f), SColor(0, 0, 0, 0), 1.5f * s, 0.f, 0.f, a))
+		RectV(x0 + 5.f * s, y0 + 8.f * s, x0 + 8.f * s, y1 - 8.f * s, acento, Oscuro(acento, 0.72f));
+
+	// Chip de estado a la derecha de la cabecera
+	float titleRight = x1 - padX;
+	if(!badge.empty()) {
+		const float bw = (float)AnchoTexto(fMini, badge) + 12.f * s;
+		const float bh = 16.f * s;
+		const float px1 = x1 - padX, px0 = px1 - bw;
+		const float py0 = y0 + padY + 1.5f * s;
+		const SColor chipTop(175, (irr::u32)(22 + badgeCol.getRed() * 0.34f), (irr::u32)(24 + badgeCol.getGreen() * 0.34f), (irr::u32)(34 + badgeCol.getBlue() * 0.34f));
+		const SColor chipBot(200, (irr::u32)(14 + badgeCol.getRed() * 0.22f), (irr::u32)(16 + badgeCol.getGreen() * 0.22f), (irr::u32)(24 + badgeCol.getBlue() * 0.22f));
+		const SColor chipBdr(180, badgeCol.getRed(), badgeCol.getGreen(), badgeCol.getBlue());
+		if(!PillSDF(px0, py0, px1, py0 + bh, chipTop, chipBot, chipBdr, 8.f * s, std::max(1.f, s), 0.35f, a)) {
+			RectV(px0, py0, px1, py0 + bh, chipTop, chipBot);
+			Contorno(px0, py0, px1 - 1, py0 + bh - 1, 1, chipBdr);
+		}
+		Texto(fMini, badge, irr::core::recti((int)px0, (int)py0, (int)px1, (int)(py0 + bh)), SColor((irr::u32)(255 * a), 248, 246, 240), true);
+		titleRight = px0 - 6.f * s;
+	}
+
+	// Nombre de la fase
+	const SColor titleCol((irr::u32)(255 * a),
+		std::min<irr::u32>(255, (irr::u32)(165 + acento.getRed() * 0.38f)),
+		std::min<irr::u32>(255, (irr::u32)(165 + acento.getGreen() * 0.38f)),
+		std::min<irr::u32>(255, (irr::u32)(165 + acento.getBlue() * 0.38f)));
+	const irr::core::recti rTit((int)(x0 + textXOff), (int)(y0 + padY), (int)titleRight, (int)(y0 + padY + hdrH));
+	Texto(fMini, titulo, rTit, titleCol, false, &rTit);
+
+	// Explicacion contextual para jugadores nuevos y veteranos
+	float ly = y0 + padY + hdrH + 4.f * s;
+	const SColor bodyCol((irr::u32)(238 * a), 224, 230, 244);
+	for(const auto& l : lineas) {
+		Texto(fMini, l, irr::core::recti((int)(x0 + textXOff), (int)ly, (int)(x1 - padX), (int)(ly + lh)), bodyCol, false);
+		ly += lh;
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -788,17 +1121,13 @@ void Flecha3D(irr::core::vector3df a, irr::core::vector3df b, float k, float alf
 void Explosion(vector2df p, float tam, float retraso) {
 	// fuego que sube, chispas y onda
 	for(int k = 0; k < 18; ++k) {
-		Particula pt{};
-		pt.pos = p + vector2df(azar(-tam, tam) * 0.25f, azar(-tam, tam) * 0.15f);
 		const float ang = azar(-irr::core::PI, 0), v = azar(0.15f, 0.7f) * tam / 160.f;
-		pt.vel = vector2df(std::cos(ang) * v, std::sin(ang) * v);
-		pt.vida = pt.vida_max = azar(450, 900) + retraso;
-		pt.tam = tam * azar(0.12f, 0.3f);
-		pt.gravedad = -0.0004f * tam / 160.f;
 		const int tono = (int)azar(0, 3);
-		pt.color = tono == 0 ? SColor(255, 255, 120, 30) : (tono == 1 ? SColor(255, 255, 190, 60) : SColor(255, 255, 70, 20));
-		pt.raya = k % 3 == 0;
-		E.particulas.push_back(pt);
+		AgregarParticula(
+			p + vector2df(azar(-tam, tam) * 0.25f, azar(-tam, tam) * 0.15f),
+			vector2df(std::cos(ang) * v, std::sin(ang) * v),
+			azar(450, 900) + retraso, tam * azar(0.12f, 0.3f), -0.0004f * tam / 160.f,
+			tono == 0 ? SColor(255, 255, 120, 30) : (tono == 1 ? SColor(255, 255, 190, 60) : SColor(255, 255, 70, 20)), k % 3 == 0);
 	}
 }
 struct ExplosionPend { irr::core::vector3df pos; float tam, falta; };
@@ -825,12 +1154,12 @@ void AvanzarExplosiones(float dt) {
 // ============================================================================
 constexpr int QNX = 7, QNY = 10;
 constexpr float Q_ARDE = 860.f, Q_VUELO = 560.f;
-float QuemaTotal() { return Q_ARDE + Q_VUELO - 60.f; }
 struct Quema {
 	irr::video::ITexture* tex = nullptr;
 	vector2df q[4];
 	float t = 0, alto = 0;
-	bool invertida = false, aterrizo = false;
+	float seed = 0;
+	bool invertida = false, aterrizo = false, destierro = false;
 	irr::core::vector3df desde, hasta;
 	float ruido[QNX * QNY];
 	bool ardida[QNX * QNY];
@@ -842,7 +1171,19 @@ std::vector<Quema> quemas;
 struct Ceniza { irr::video::ITexture* tex; vector2df c[4]; vector2df centro, vel; float vang, t, vida; irr::core::rectf uv; };
 std::vector<Ceniza> cenizas;
 
-void Quemar(ClientCard* pcard, bool cara, irr::core::vector3df desde, irr::core::vector3df hasta) {
+void Chispa(vector2df p, float alto, bool sube, bool destierro = false) {
+	const SColor c1 = destierro ? SColor(255, 168, 92, 255) : SColor(255, 255, 150, 40);
+	const SColor c2 = destierro ? SColor(255, 140, 236, 255) : SColor(255, 255, 215, 120);
+	AgregarParticula(
+		p,
+		vector2df(azar(-0.06f, 0.06f), sube ? azar(-0.22f, -0.08f) : azar(-0.05f, 0.05f)) * (alto / 160.f),
+		azar(350, 750), alto * azar(0.03f, 0.07f), -0.0002f * alto / 160.f,
+		azar(0, 1) < 0.5f ? c1 : c2, false);
+}
+
+float QuemaTotal() { return Q_ARDE + Q_VUELO - 60.f; }
+
+void Quemar(ClientCard* pcard, bool cara, irr::core::vector3df desde, irr::core::vector3df hasta, bool destierro) {
 	if(AnimOff() || !pcard)
 		return;
 	Quema Q{};
@@ -851,7 +1192,9 @@ void Quemar(ClientCard* pcard, bool cara, irr::core::vector3df desde, irr::core:
 			v = Pantalla(desde);
 	Q.tex = (cara && pcard->code) ? mainGame->imageManager.GetTextureCard(pcard->code, imgType::ART) : mainGame->imageManager.tCover[pcard->controler & 1];
 	Q.alto = std::fabs(Q.q[2].Y - Q.q[0].Y) + 1;
+	Q.seed = azar(0.f, 100.f);
 	Q.invertida = Q.q[2].Y < Q.q[0].Y;
+	Q.destierro = destierro;
 	Q.desde = desde;
 	Q.hasta = hasta;
 	for(int k = 0; k < QNX * QNY; ++k) {
@@ -859,18 +1202,6 @@ void Quemar(ClientCard* pcard, bool cara, irr::core::vector3df desde, irr::core:
 		Q.ardida[k] = false;
 	}
 	quemas.push_back(Q);
-}
-
-void Chispa(vector2df p, float alto, bool sube) {
-	Particula pt{};
-	pt.pos = p;
-	pt.vel = vector2df(azar(-0.06f, 0.06f), sube ? azar(-0.22f, -0.08f) : azar(-0.05f, 0.05f)) * (alto / 160.f);
-	pt.vida = pt.vida_max = azar(350, 750);
-	pt.tam = alto * azar(0.03f, 0.07f);
-	pt.gravedad = -0.0002f * alto / 160.f;
-	pt.color = azar(0, 1) < 0.5f ? SColor(255, 255, 150, 40) : SColor(255, 255, 215, 120);
-	pt.raya = false;
-	E.particulas.push_back(pt);
 }
 
 void DibujarCenizas(float dt) {
@@ -929,66 +1260,76 @@ void DibujarQuemas(float dt) {
 				vector2df o[4];
 				for(int k = 0; k < 4; ++k)
 					o[k] = m + (Q.q[k] - m) * 1.18f;
-				Quad(tAura, o, escala(SColor(255, 255, 250, 240), 0.8f * blanco), true);
+				const SColor auraCol = Q.destierro ? SColor(255, 185, 225, 255) : SColor(255, 255, 250, 240);
+				Quad(tAura, o, escala(auraCol, 0.8f * blanco), true);
 			}
-			for(int j = 0; j < QNY; ++j)
-				for(int i = 0; i < QNX; ++i) {
-					const int k = j * QNX + i;
-					if(Q.ardida[k])
-						continue;
-					const float u0 = (float)i / QNX, u1 = (float)(i + 1) / QNX, v0 = (float)j / QNY, v1 = (float)(j + 1) / QNY;
-					const float vm = (v0 + v1) / 2;
-					const float vs = Q.invertida ? 1 - vm : vm;
-					const float umbral = vs + (Q.ruido[k] - 0.5f) * 0.12f;
-					vector2df c[4] = { Bilineal(Q.q, u0, v0), Bilineal(Q.q, u1, v0), Bilineal(Q.q, u0, v1), Bilineal(Q.q, u1, v1) };
-					if(umbral > f) {
-						Q.ardida[k] = true;
-						Ceniza z{};
-						z.tex = Q.tex;
-						for(int n = 0; n < 4; ++n)
-							z.c[n] = c[n];
-						z.centro = Centro(c);
-						z.vel = vector2df(azar(-0.1f, 0.1f) + (u0 - 0.5f) * 0.12f, azar(-0.04f, 0.12f)) * (Q.alto / 160.f);
-						z.vang = azar(-0.008f, 0.008f);
-						z.t = 0;
-						z.vida = azar(650, 1150);
-						z.uv = irr::core::rectf(u0, v0, u1, v1);
-						cenizas.push_back(z);
-						if(azar(0, 1) < 0.8f)
-							Chispa(z.centro, AL, true);
-						continue;
+			const bool usarGpuDissolve = (!gGameConfig || gGameConfig->ultra_duel_vfx) && Q.tex != nullptr;
+			const float prog = clamp01((t - 180.f) / (Q_ARDE - 180.f));
+			const SColor edgeCore = Q.destierro ? SColor(255, 198, 246, 255) : SColor(255, 255, 242, 156);
+			const SColor edgeOut  = Q.destierro ? SColor(255, 166, 62, 255)  : SColor(255, 255, 86, 20);
+			const bool gpuOk = usarGpuDissolve &&
+				shaders::DrawCardDissolve(mainGame->driver, Q.tex, Q.q, prog, blanco, Q.seed, Q.invertida, edgeCore, edgeOut);
+			if(!gpuOk) {
+				for(int j = 0; j < QNY; ++j)
+					for(int i = 0; i < QNX; ++i) {
+						const int k = j * QNX + i;
+						if(Q.ardida[k])
+							continue;
+						const float u0 = (float)i / QNX, u1 = (float)(i + 1) / QNX, v0 = (float)j / QNY, v1 = (float)(j + 1) / QNY;
+						const float vm = (v0 + v1) / 2;
+						const float vs = Q.invertida ? 1 - vm : vm;
+						const float umbral = vs + (Q.ruido[k] - 0.5f) * 0.12f;
+						vector2df c[4] = { Bilineal(Q.q, u0, v0), Bilineal(Q.q, u1, v0), Bilineal(Q.q, u0, v1), Bilineal(Q.q, u1, v1) };
+						if(umbral > f) {
+							Q.ardida[k] = true;
+							Ceniza z{};
+							z.tex = Q.tex;
+							for(int n = 0; n < 4; ++n)
+								z.c[n] = c[n];
+							z.centro = Centro(c);
+							z.vel = vector2df(azar(-0.1f, 0.1f) + (u0 - 0.5f) * 0.12f, azar(-0.04f, 0.12f)) * (Q.alto / 160.f);
+							z.vang = azar(-0.008f, 0.008f);
+							z.t = 0;
+							z.vida = azar(650, 1150);
+							z.uv = irr::core::rectf(u0, v0, u1, v1);
+							cenizas.push_back(z);
+							if(azar(0, 1) < 0.8f)
+								Chispa(z.centro, AL, true, Q.destierro);
+							continue;
+						}
+						const SColor bl(255, 255, 255, 255);
+						const SColor bls[4] = { bl, bl, bl, bl };
+						if(Q.tex)
+							Quad4(Q.tex, c, bls, false, irr::core::rectf(u0, v0, u1, v1));
+						const float dist = f - umbral;
+						if(dist < 0.16f) {
+							const float b = 1 - dist / 0.16f;
+							const SColor os((irr::u32)(170 * b), 35, 12, 0);
+							const SColor oss[4] = { os, os, os, os };
+							Quad4(tBlanco, c, oss, false);
+							const SColor gl = escala(edgeOut, b);
+							const SColor gls[4] = { gl, gl, gl, gl };
+							Quad4(tBlanco, c, gls, true);
+						}
+						if(blanco > 0) {
+							const SColor wb = escala(SColor(255, 255, 255, 255), 0.35f * blanco);
+							const SColor wbs[4] = { wb, wb, wb, wb };
+							Quad4(tBlanco, c, wbs, true);
+						}
 					}
-					const SColor bl(255, 255, 255, 255);
-					const SColor bls[4] = { bl, bl, bl, bl };
-					if(Q.tex)
-						Quad4(Q.tex, c, bls, false, irr::core::rectf(u0, v0, u1, v1));
-					const float dist = f - umbral;
-					if(dist < 0.16f) {
-						const float b = 1 - dist / 0.16f;
-						const SColor os((irr::u32)(170 * b), 35, 12, 0);
-						const SColor oss[4] = { os, os, os, os };
-						Quad4(tBlanco, c, oss, false);
-						const SColor gl = escala(SColor(255, 255, 120, 30), b);
-						const SColor gls[4] = { gl, gl, gl, gl };
-						Quad4(tBlanco, c, gls, true);
-					}
-					if(blanco > 0) {
-						const SColor wb = escala(SColor(255, 255, 255, 255), 0.35f * blanco);
-						const SColor wbs[4] = { wb, wb, wb, wb };
-						Quad4(tBlanco, c, wbs, true);
-					}
-				}
-			// linea de fuego que sube, con la gota fundida colgando
-			if(t > 260 && f > -0.04f && f < 1.04f) {
+			}
+			// linea energetica / chispas que suben por el frente de disolucion
+			if(t > 200 && f > -0.04f && f < 1.04f) {
 				const vector2df pe = Bilineal(Q.q, 0.5f, clamp01(Q.invertida ? 1 - f : f));
-				QuadRotado(tBrillo, pe, W * 1.5f, AL * 0.14f, 0, escala(SColor(255, 255, 205, 225), 1.f), true);
-				Brillo(pe + vector2df(0, AL * 0.08f), W * 1.2f, escala(SColor(255, 255, 110, 20), 1.f));
-				Brillo(pe + vector2df(0, AL * 0.16f), W * 0.75f, escala(SColor(255, 255, 160, 50), 0.9f));
-				for(int n = 0; n < 3; ++n)
-					Chispa(pe + vector2df(azar(-0.5f, 0.5f) * W, 0), AL, true);
+				const float glowScale = gpuOk ? 0.65f : 1.0f;
+				QuadRotado(tBrillo, pe, W * 1.35f, AL * 0.12f, 0, escala(edgeCore, glowScale), true);
+				Brillo(pe + vector2df(0, AL * 0.06f), W * 1.05f, escala(edgeOut, 0.82f * glowScale));
+				const int nChispas = gpuOk ? 4 : 3;
+				for(int n = 0; n < nChispas; ++n)
+					Chispa(pe + vector2df(azar(-0.46f, 0.46f) * W, azar(-0.04f, 0.04f) * AL), AL, true, Q.destierro);
 			}
 		}
-		// bola de fuego que vuela en curva al cementerio
+		// bola energetica que vuela en curva al cementerio / destierro
 		const float tv0 = Q_ARDE - 60.f;
 		if(t >= tv0 && !Q.aterrizo) {
 			const float k = clamp01((t - tv0) / Q_VUELO);
@@ -1005,19 +1346,21 @@ void DibujarQuemas(float dt) {
 				Q.nr = std::min(Q.nr + 1, 12);
 			}
 			const float aparece = clamp01((t - tv0) / 120.f);
+			const SColor orbOuter = Q.destierro ? SColor(255, 160, 68, 255) : SColor(255, 255, 110, 20);
+			const SColor orbMid   = Q.destierro ? SColor(255, 140, 232, 255) : SColor(255, 255, 215, 120);
 			for(int n = 1; n < Q.nr; ++n)
-				Brillo(Q.rastro[n], H * (0.075f - n * 0.005f), escala(SColor(255, 255, 110, 20), aparece * (0.55f - n * 0.04f)));
-			Brillo(ps, H * 0.15f, escala(SColor(255, 255, 110, 20), 0.7f * aparece));
-			Brillo(ps, H * 0.075f, escala(SColor(255, 255, 215, 120), 0.95f * aparece));
+				Brillo(Q.rastro[n], H * (0.075f - n * 0.005f), escala(orbOuter, aparece * (0.55f - n * 0.04f)));
+			Brillo(ps, H * 0.15f, escala(orbOuter, 0.7f * aparece));
+			Brillo(ps, H * 0.075f, escala(orbMid, 0.95f * aparece));
 			Brillo(ps, H * 0.032f, escala(SColor(255, 255, 255, 240), aparece));
-			for(int n = 0; n < 3; ++n) // lenguas de fuego que tiemblan
-				Brillo(ps + vector2df(azar(-1, 1) * H * 0.015f, -azar(0, 1) * H * 0.03f), H * 0.045f, escala(SColor(255, 255, 150, 40), 0.6f * aparece));
-			Chispa(ps, H * 0.25f, true);
+			for(int n = 0; n < 3; ++n)
+				Brillo(ps + vector2df(azar(-1, 1) * H * 0.015f, -azar(0, 1) * H * 0.03f), H * 0.045f, escala(orbOuter, 0.6f * aparece));
+			Chispa(ps, H * 0.25f, true, Q.destierro);
 			if(k >= 1) {
 				Q.aterrizo = true;
 				Explosion(Pantalla(Q.hasta), H * 0.11f, 0);
-				Efecto(FX_ARO, Q.hasta, 600, SColor(255, 255, 130, 30));
-				Efecto(FX_DESTELLO, Q.hasta, 420, SColor(255, 255, 200, 90));
+				Efecto(FX_ARO, Q.hasta, 600, orbOuter);
+				Efecto(FX_DESTELLO, Q.hasta, 420, orbMid);
 			}
 		}
 		++it;
@@ -1114,6 +1457,10 @@ void Fase(uint16_t fase) {
 	fase_actual = fase;
 }
 
+bool EnFaseBatalla() {
+	return (fase_actual & (PHASE_BATTLE_START | PHASE_BATTLE_STEP | PHASE_DAMAGE | PHASE_DAMAGE_CAL | PHASE_BATTLE)) != 0;
+}
+
 int Lanzar(bool dado, const std::vector<int>& res) {
 	if(AnimOff() || res.empty())
 		return 0;
@@ -1138,6 +1485,7 @@ void DibujarExtrasCampo(float dt) {
 
 void DemoTick(float dt);
 void DibujarExtras2D(float dt) {
+	DibujarTooltipFases(dt);
 	DibujarRevela(dt);
 	DibujarLanzamiento(dt);
 	DemoTick(dt);
@@ -1157,14 +1505,22 @@ void ReiniciarExtras() {
 	RV.activo = false;
 	LZ.activo = false;
 	fase_actual = 0;
+	fase_apretada = -1;
+	fase_hover_idx = -1;
+	fase_tip_idx = -1;
+	fase_tip_a = 0.f;
+	for(float& h : fase_hover) h = 0.f;
 }
 
 bool ClicFases(const irr::SEvent& ev) {
+	if(HayBloqueoTooltipFase())
+		return false;
 	const irr::core::vector2di p(ev.MouseInput.X, ev.MouseInput.Y);
 	const int i = DiscoBajo(p);
+	const int actual = IndiceFase(fase_actual);
 	switch(ev.MouseInput.Event) {
 	case irr::EMIE_LMOUSE_PRESSED_DOWN:
-		if(i < 0 || !FaseUsable(i))
+		if(i < 0 || i == actual || !FaseUsable(i))
 			return false;
 		fase_apretada = i;
 		return true;
@@ -1173,7 +1529,8 @@ bool ClicFases(const irr::SEvent& ev) {
 			return false;
 		const int a = fase_apretada;
 		fase_apretada = -1;
-		if(a == i && FaseUsable(a)) {
+		if(a == i && a != actual && FaseUsable(a)) {
+			SonidoMomento("boton_raton");
 			irr::SEvent e{};
 			e.EventType = irr::EET_GUI_EVENT;
 			e.GUIEvent.Caller = discos[a].boton;
@@ -1275,16 +1632,7 @@ void IniciarPaso(int i) {
 	case 2: Activar(d.m0, d.m0->code, 1); break;
 	case 3: Activar(d.r0, d.r0->code, 2); break;
 	case 4:
-		B = Letrero{};
-		B.activo = true;
-		B.resolver = true;
-		B.numero = 2;
-		B.dur = 1250;
-		B.codigos = { d.m0->code, d.r0->code };
-		K = Carga{};
-		K.carta = d.r0;
-		K.dur = 600;
-		K.col = SColor(255, 255, 210, 110);
+		DemoResolverCadena(d.m0->code, d.r0->code, d.r0);
 		break;
 	case 5: Negar(d.r0); break;
 	case 6:
@@ -1311,10 +1659,8 @@ void IniciarPaso(int i) {
 			MoverDemo(d.m2, d.m0->curPos + irr::core::vector3df(-0.06f, 0.06f, -0.008f), 0, 24, V_MATERIAL, 1.2f);
 		break;
 	case 11:
-		if(StartSummon(d.m0, d.m0->code, Summon::SPECIAL)) {
-			E.extra = true;
-			E.grande = true;
-		}
+		if(StartSummon(d.m0, d.m0->code, Summon::SPECIAL))
+			MarcarDemoGrande();
 		if(!SonidoInvocar(d.m0->code, "inv_especial", false))
 			Sonido("invocar");
 		break;
@@ -1351,7 +1697,7 @@ void IniciarPaso(int i) {
 	case 18: Revelar(d.r1->code); break;
 	case 19: Lanzar(false, { 1, 0, 1 }); break;
 	case 20: Lanzar(true, { 6, 3 }); break;
-	case 21: musica_abierta = true; d.vol = gGameConfig->musicVolume; break;
+	case 21: AbrirMusica(true); d.vol = gGameConfig->musicVolume; break;
 	case 22: {
 		// cartas que se pueden escoger (azul), una escogida, casillas libres para colocar y la casilla bajo el raton
 		auto& f = mainGame->dField;
@@ -1452,7 +1798,7 @@ void TerminarPaso(int i) {
 		fase_actual = d.fase;
 	if(i == 21) {
 		AplicarVolumen(d.vol);
-		musica_abierta = false;
+		AbrirMusica(false);
 	}
 	if(i == 22) {
 		auto& f = mainGame->dField;
@@ -1483,7 +1829,7 @@ void DemoTick(float dt) {
 	if(d.hecho || !mainGame->dInfo.isInDuel || !mainGame->dInfo.isReplay || !_wgetenv(L"FINO_DEMO"))
 		return;
 	if(!d.activo) {
-		if(!MonDemo(0, 1) || !MonDemo(1, 1) || E.activo || A.carta) {
+		if(!MonDemo(0, 1) || !MonDemo(1, 1) || AnimacionActiva()) {
 			d.espera = 0;
 			return;
 		}
@@ -1501,7 +1847,7 @@ void DemoTick(float dt) {
 	if(d.paso < 0) {
 		if(d.t < 0)
 			return;
-		bool quieto = !E.activo && !A.carta;
+		bool quieto = !AnimacionActiva();
 		for(int p = 0; p < 2; ++p)
 			for(auto c : mainGame->dField.mzone[p])
 				if(c && c->is_moving)
@@ -1678,7 +2024,7 @@ void MarcarCarta(const irr::video::S3DVertex* v, int tipo) {
 }
 
 bool OcultaFino(const ClientCard* c) {
-	return ocultas.count(c) > 0 || rotas.count(c) > 0;
+	return ocultas.count(c) > 0 || EstaRota(c);
 }
 
 void DibujarTablero() {
@@ -1746,17 +2092,17 @@ bool SonidoInvocar(uint32_t code, const char* tipo, bool normal) {
 }
 
 void FinDuelo() {
+	if(lp_en_duelo) {
+		ReiniciarChatDuelo();
+		ReiniciarLogDuelo();
+		ReiniciarAjustesDuelo();
+		if(mainGame)
+			RestaurarOriginal(mainGame->wChat);
+	}
 	lp_en_duelo = false;
-	if(musica_tocando) {
-		gSoundManager->StopMusic();
-		musica_tocando = false;
-	}
-	musica_indice = -1;
-	// la musica de EDOPro (menu, editor) vuelve como estaba
-	if(musica_apago_edopro) {
-		musica_apago_edopro = false;
-		gGameConfig->enablemusic = true;
-		gSoundManager->EnableMusic(true);
-	}
+	shaders::ClearShockwaves();
+	DetenerMusicaDuelo();
 }
 
+} // namespace fino
+} // namespace ygo

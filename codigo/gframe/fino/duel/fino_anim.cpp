@@ -1,3 +1,9 @@
+#include "../fino_internal.h"
+#include "utils.h"
+
+namespace ygo {
+namespace fino {
+
 // ============================================================================
 // Animaciones del duelo estilo Master Duel (se incluye al final de fino_fx.cpp):
 // robo, viajes al cementerio / mano / mazo / destierro, volteos, activacion,
@@ -13,7 +19,9 @@ irr::video::ITexture* Atlas() {
 	}
 	return tAtlas;
 }
-// icono del atlas (8x8 celdas): 0-25 razas, 26-38 botones, 40 nivel, 41 rango
+} // namespace
+
+// icono del atlas (8x8 celdas): 0-25 razas, 26-38 botones, 40 nivel, 41 rango, 42-61 acciones y menu
 void IconoAtlas(int celda, float cx, float cy, float tam, SColor c) {
 	auto t = Atlas();
 	if(!t || celda < 0)
@@ -25,8 +33,19 @@ void IconoAtlas(int celda, float cx, float cy, float tam, SColor c) {
 	Quad4(t, q, cols, false, irr::core::rectf(u0 + 0.002f, v0 + 0.002f, u0 + 0.123f, v0 + 0.123f));
 	alfa_textura = false;
 }
+
+int CeldaRaza(uint64_t raza) {
+	for(int i = 0; i < 26; ++i)
+		if(raza & (1ull << i))
+			return i;
+	return -1;
+}
+
+namespace {
 // medallas a color hechas con Gemini (textures/fino/medallas/<nombre>.png). Si no esta el archivo, se usa el icono blanco de siempre.
 std::unordered_map<std::string, irr::video::ITexture*> medallas_tex;
+} // namespace
+
 irr::video::ITexture* TexMedalla(const std::string& nombre) {
 	auto it = medallas_tex.find(nombre);
 	if(it != medallas_tex.end())
@@ -38,8 +57,8 @@ irr::video::ITexture* TexMedalla(const std::string& nombre) {
 	medallas_tex[nombre] = t;
 	return t;
 }
-// medalla en lugar de disco + icono; devuelve false si esa celda no tiene medalla
-bool MedallaAtlas(int celda, float cx, float cy, float d, float hover, bool presionado, float alfa = 1, bool apagada = false) {
+
+bool MedallaAtlas(int celda, float cx, float cy, float d, float hover, bool presionado, float alfa, bool apagada) {
 	auto t = TexMedalla(std::to_string(celda));
 	if(!t)
 		return false;
@@ -58,37 +77,8 @@ bool MedallaAtlas(int celda, float cx, float cy, float d, float hover, bool pres
 	return true;
 }
 
-// boton cuadrado de Gemini (./textures/fino/botones/<celda>.png); false si no hay
-bool BotonAtlas(int celda, float cx, float cy, float d, float hover, bool presionado, float alfa = 1) {
-	auto t = TexFino("botones/" + std::to_string(celda));
-	if(!t)
-		return false;
-	const float tam = d * 1.12f * (presionado ? 0.93f : 1.f + 0.05f * hover);
-	if(presionado)
-		Brillo({ cx, cy }, d * 2.f, escala(SColor(255, 90, 170, 255), 0.8f * alfa));
-	else if(hover > 0.01f)
-		Brillo({ cx, cy }, d * 2.f, escala(SColor(255, 110, 180, 255), 0.45f * hover * alfa));
-	// sombra debajo, el boton se hunde al apretarlo
-	RectV(cx - tam * 0.46f, cy - tam * 0.40f + d * 0.08f, cx + tam * 0.46f, cy + tam * 0.52f + d * 0.04f, SColor((irr::u32)(110 * alfa), 0, 0, 0), SColor((irr::u32)(60 * alfa), 0, 0, 0));
-	const float dy = presionado ? d * 0.04f : -d * 0.02f * hover;
-	const irr::u32 v = presionado ? 200 : 255;
-	Icono(t, cx, cy + dy, tam, SColor((irr::u32)(255 * alfa), v, v, v));
-	if(hover > 0.01f && !presionado)
-		Icono(t, cx, cy + dy, tam, escala(SColor(255, 255, 255, 255), 0.18f * hover * alfa), true);
-	return true;
-}
+namespace {
 
-int CeldaRaza(uint64_t raza) {
-	for(int i = 0; i < 26; ++i)
-		if(raza & (1ull << i))
-			return i;
-	return -1;
-}
-
-bool AnimOff() { return gGameConfig->quick_animation || mainGame->dInfo.isCatchingUp; }
-int AFrames(float ms) { return (int)std::ceil(ms * 60.f / 1000.f); }
-
-enum { V_CEMENTERIO, V_DESTIERRO, V_MANO, V_MAZO, V_ROBO, V_VOLTEO, V_GIRO, V_COLOCAR, V_CONTROL, V_MATERIAL, V_CAMPO };
 struct Viaje {
 	const ClientCard* carta;
 	int tipo;
@@ -101,7 +91,6 @@ struct Viaje {
 std::vector<Viaje> viajes;
 std::unordered_map<const ClientCard*, bool> rotas; // cartas rotas que viajan invisibles
 
-enum { FX_REMOLINO, FX_DESTELLO, FX_ARO };
 struct Fx { int tipo; irr::core::vector3df pos; float t, dur; SColor col; };
 std::vector<Fx> efectos;
 
@@ -123,6 +112,8 @@ void FuentesLetrero() {
 	fNumero = Fuente(f, H * 0.15f);
 }
 
+} // namespace
+
 void Registrar(ClientCard* pcard, int tipo, int frames, float alto) {
 	const float ms = frames * 1000.f / 60.f;
 	for(auto it = viajes.begin(); it != viajes.end();)
@@ -134,23 +125,31 @@ void Registrar(ClientCard* pcard, int tipo, int frames, float alto) {
 	v.dur = ms;
 	v.destino = pcard->curPos + pcard->dPos * (float)pcard->aniFrame;
 	viajes.push_back(v);
-	if(alto > 0) {
-		arcos[pcard] = ms;
-		alturas[pcard] = alto;
-	} else {
-		arcos.erase(pcard);
-		alturas.erase(pcard);
-	}
+	RegistrarArco(pcard, ms, alto);
 }
 
 void Efecto(int tipo, irr::core::vector3df pos, float dur, SColor col) {
 	efectos.push_back({ tipo, pos, 0, dur, col });
 }
 
-// aro aplanado (como si estuviera tirado sobre la mesa)
-void AroPlano(irr::video::ITexture* t, vector2df c, float r, SColor col, float giro = 0) {
-	QuadRotado(t, c, r * 2, r * 1.25f, giro, col, true);
+bool EstaRota(const ClientCard* c) {
+	return rotas.count(c) > 0;
 }
+
+void DemoResolverCadena(uint32_t c0, uint32_t c1, ClientCard* cargaCard) {
+	B = Letrero{};
+	B.activo = true;
+	B.resolver = true;
+	B.numero = 2;
+	B.dur = 1250;
+	B.codigos = { c0, c1 };
+	K = Carga{};
+	K.carta = cargaCard;
+	K.dur = 600;
+	K.col = SColor(255, 255, 210, 110);
+}
+
+namespace {
 
 void DibujarFx(const Fx& f) {
 	const float H = (float)mainGame->driver->getScreenSize().Height;
@@ -435,17 +434,21 @@ void DibujarLetrero(float dt) {
 }
 
 // ---------------------------------------------------------------------------
-// Barra de botones redondos (abajo a la derecha)
+// Dock vertical Glassmorphism de combate (borde derecho)
 struct BotonB {
 	irr::gui::IGUIElement* el;
 	int tab;      // >= 0: abre esa pestana del panel de EDOPro
-	int celda;    // icono del atlas
+	int celda;    // icono del atlas iconos.png
 	std::wstring ayuda;
+	SColor acento;
+	bool peligro; // accion destructiva (Rendirse / Salir)
 	bool presionado;
 	irr::core::recti r;
 	float cx, cy, d;
 };
 std::vector<BotonB> barra;
+float dock_x0 = 0, dock_y0 = 0, dock_x1 = 0, dock_y1 = 0;
+float dock_div1 = -1, dock_div2 = -1; // lineas divisoras entre grupos (acciones / herramientas / salir)
 constexpr int TAB_MUSICA = 99, TAB_FONDO = 98;
 bool musica_abierta = false, musica_on = true, musica_tocando = false, musica_fallo = false;
 int musica_arrastre = 0; // 1 mientras se arrastra la barra de volumen
@@ -459,6 +462,7 @@ int apretado = -1;
 float hover_t[16] = {};
 float pulso_t[16] = { -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999, -9999 };
 float reloj_barra = 0;
+} // namespace
 
 void OcultarOriginal(irr::gui::IGUIElement* el) {
 	if(!el)
@@ -476,24 +480,50 @@ void RestaurarOriginal(irr::gui::IGUIElement* el) {
 		el->setRelativePosition(r + irr::core::vector2di(20000, 0));
 }
 
+namespace {
+
 void ArmarBarra() {
 	auto g = mainGame;
 	barra.clear();
+	dock_div1 = dock_div2 = -1.f;
 	const auto sz = g->driver->getScreenSize();
 	const float W = (float)sz.Width, H = (float)sz.Height;
-	const float s = H / 640.f, d = 26 * s, paso = 33 * s;
-	// pestanas: registro, chat, ajustes (de izquierda a derecha)
-	const int tabs[3] = { 1, 2, 3 }, celdas_tab[3] = { 33, 34, 35 };
-	for(int k = 0; k < 3; ++k) {
-		auto tab = g->wInfos->getTab(tabs[k]);
+	const float s = H / 640.f;
+	const float d = 26 * s, paso = 32 * s;
+	const float dockW = 34 * s, margenDer = 6 * s, padV = 7 * s;
+
+	const SColor cOro(255, 236, 192, 78);
+	const SColor cCian(255, 86, 198, 245);
+	const SColor cVerde(255, 76, 208, 152);
+	const SColor cIndigo(255, 138, 166, 248);
+	const SColor cVioleta(255, 174, 148, 248);
+	const SColor cAmbar(255, 240, 178, 72);
+	const SColor cRojo(255, 235, 88, 102);
+
+	// 1) Herramientas y pestanas (grupo central)
+	struct TabDef { int id; int celda; const wchar_t* en; const wchar_t* es; SColor acento; };
+	const TabDef tabDefs[3] = {
+		{ 1, 33, L"Duel Log", L"Registro de duelo", cCian },
+		{ 2, 34, L"Chat", L"Chat", cVerde },
+		{ 3, 35, L"Settings", L"Ajustes", cOro }
+	};
+	for(const auto& td : tabDefs) {
+		auto tab = g->wInfos->getTab(td.id);
 		if(!tab)
 			continue;
 		BotonB b{};
 		b.el = tab;
-		b.tab = tabs[k];
-		b.celda = celdas_tab[k];
-		b.ayuda = tab->getText();
-		b.presionado = pestana == tabs[k];
+		b.tab = td.id;
+		b.celda = td.celda;
+		if(td.id == 2) {
+			b.ayuda = ChatVisible() ? Tr(L"Hide Chat  [Enter]", L"Ocultar Chat  [Enter]") : Tr(L"Show Chat  [Enter]", L"Mostrar Chat  [Enter]");
+			b.presionado = ChatVisible();
+		} else {
+			b.ayuda = Tr(td.en, td.es);
+			b.presionado = td.id == 1 ? LogAbierto() : (td.id == 3 ? AjustesAbierto() : pestana == td.id);
+		}
+		b.acento = td.acento;
+		b.peligro = false;
 		barra.push_back(b);
 	}
 	{
@@ -501,7 +531,9 @@ void ArmarBarra() {
 		b.el = nullptr;
 		b.tab = TAB_MUSICA;
 		b.celda = 39;
-		b.ayuda = L"M\u00fasica";
+		b.ayuda = Tr(L"Music & Volume", L"Música y volumen");
+		b.acento = cOro;
+		b.peligro = false;
 		b.presionado = musica_abierta;
 		barra.push_back(b);
 	}
@@ -510,76 +542,99 @@ void ArmarBarra() {
 		b.el = nullptr;
 		b.tab = TAB_FONDO;
 		b.celda = 53;
-		b.ayuda = L"Cambiar fondo";
+		b.ayuda = Tr(L"Change Arena Background", L"Cambiar fondo de duelo");
+		b.acento = cVioleta;
+		b.peligro = false;
 		barra.push_back(b);
 	}
-	// acciones visibles en este momento
+
+	// 2) Acciones de combate / cadenas / replay (grupo superior)
 	std::vector<BotonB> acciones;
-	auto acc = [&](irr::gui::IGUIButton* bt, int celda) {
+	auto acc = [&](irr::gui::IGUIButton* bt, int celda, const wchar_t* en, const wchar_t* es, SColor acento, bool peligro = false) {
 		if(!bt || !bt->isTrulyVisible())
 			return;
 		BotonB b{};
 		b.el = bt;
 		b.tab = -1;
 		b.celda = celda;
-		b.ayuda = bt->getText();
+		b.ayuda = Tr(en, es);
+		b.acento = acento;
+		b.peligro = peligro;
 		b.presionado = bt->isPushButton() && bt->isPressed();
 		acciones.push_back(b);
 	};
-	acc(g->btnSpectatorSwap, 30); // espectador: cambiar de lado
-	acc(g->btnChainIgnore, 36);
-	acc(g->btnChainAlways, 37);
-	acc(g->btnChainWhenAvail, 38);
-	acc(g->btnReplayStart, 27);
-	acc(g->btnReplayPause, 26);
-	acc(g->btnReplayStep, 28);
-	acc(g->btnReplayUndo, 29);
-	acc(g->btnReplaySwap, 30);
-	acc(g->btnReplayExit, 31);
-	acc(g->btnRestartSingle, 50);
-	acc(g->btnLeaveGame, g->dInfo.isReplay ? 31 : 32);
-	// columna vertical abajo a la izquierda: pestanas abajo del todo, acciones encima;
-	// si no caben 7 en la columna se abre otra a la derecha
-	// 20 frecuencia de uso: salir (raro y peligroso) va de ultimo, separado de lo que se usa a cada rato
-	std::stable_partition(acciones.begin(), acciones.end(), [&](const BotonB& b) { return b.el != g->btnLeaveGame && b.el != g->btnReplayExit; });
+	const bool soloSalir = g->dInfo.isReplay || g->dInfo.isSingleMode || g->dInfo.isHandTest || g->dInfo.player_type >= 7;
+	acc(g->btnSpectatorSwap, 30, L"Swap View", L"Cambiar perspectiva", cIndigo);
+	acc(g->btnChainIgnore, 36, L"Chain: OFF", L"Cadenas: Desactivadas", cRojo);
+	acc(g->btnChainAlways, 37, L"Chain: ON (Always)", L"Cadenas: Siempre (ON)", cOro);
+	acc(g->btnChainWhenAvail, 38, L"Chain: AUTO", L"Cadenas: Automático", cCian);
+	acc(g->btnReplayStart, 27, L"Play Replay", L"Reproducir", cVerde);
+	acc(g->btnReplayPause, 26, L"Pause Replay", L"Pausar", cAmbar);
+	acc(g->btnReplayStep, 28, L"Next Step", L"Siguiente paso", cCian);
+	acc(g->btnReplayUndo, 29, L"Undo Turn", L"Retroceder turno", cIndigo);
+	acc(g->btnReplaySwap, 30, L"Swap View", L"Cambiar perspectiva", cIndigo);
+	acc(g->btnRestartSingle, 50, L"Restart Puzzle", L"Reiniciar puzzle", cAmbar);
+	acc(g->btnReplayExit, 31, L"Exit Replay", L"Salir de repetición", cRojo, true);
+	acc(g->btnLeaveGame, g->dInfo.isReplay ? 31 : 32,
+		soloSalir ? L"Exit Duel" : L"Surrender",
+		soloSalir ? L"Salir del duelo" : L"Rendirse",
+		cRojo, true);
+
+	// 3) Ordenar: acciones arriba, herramientas al centro, salir/rendirse separado abajo
+	std::stable_partition(acciones.begin(), acciones.end(), [](const BotonB& b) { return !b.peligro; });
 	BotonB salir{};
 	bool hay_salir = false;
-	if(!acciones.empty() && (acciones.back().el == g->btnLeaveGame || acciones.back().el == g->btnReplayExit)) {
+	if(!acciones.empty() && acciones.back().peligro) {
 		salir = acciones.back();
 		acciones.pop_back();
 		hay_salir = true;
 	}
+	const int nacc = (int)acciones.size();
 	barra.insert(barra.begin(), acciones.begin(), acciones.end());
 	if(hay_salir)
 		barra.push_back(salir);
-	// columna en el borde derecho, centrada en vertical (la izquierda queda para el panel de la carta);
-	// acciones arriba, pestanas abajo con un hueco entre los dos grupos
+
 	const int n = (int)barra.size();
-	int nacc = 0;
-	for(auto& b : barra)
-		if(b.tab < 0)
-			++nacc;
-	if(hay_salir)
-		--nacc;
-	const float hueco = nacc > 0 ? 10 * s : 0, hueco_salir = hay_salir ? 16 * s : 0;
+	if(n == 0)
+		return;
+
+	const float hueco = nacc > 0 ? 12 * s : 0.f;
+	const float hueco_salir = hay_salir ? 14 * s : 0.f;
 	const float alto_col = (n - 1) * paso + hueco + hueco_salir;
+	const float cx = W - margenDer - dockW * 0.5f;
+
 	for(int i = 0; i < n; ++i) {
 		auto& b = barra[i];
-		b.cx = W - 20 * s;
-		b.cy = H * 0.5f - alto_col / 2 + i * paso + (i >= nacc ? hueco : 0) + (hay_salir && i == n - 1 ? hueco_salir : 0);
+		b.cx = cx;
+		b.cy = H * 0.5f - alto_col * 0.5f + i * paso
+			 + (i >= nacc ? hueco : 0.f)
+			 + (hay_salir && i == n - 1 ? hueco_salir : 0.f);
 		b.d = d;
-		// la zona de clic es mas grande que el dibujo: llega hasta el borde de la pantalla y no deja huecos
-		b.r = irr::core::recti((int)(b.cx - paso * 0.62f), (int)(b.cy - paso / 2), (int)W, (int)(b.cy + paso / 2));
+		// Zona de clic comoda hasta el borde derecho de la pantalla
+		b.r = irr::core::recti((int)(cx - dockW * 0.5f - 2 * s), (int)(b.cy - paso * 0.5f), (int)W, (int)(b.cy + paso * 0.5f));
 	}
+
+	dock_x0 = W - margenDer - dockW;
+	dock_x1 = W - margenDer;
+	dock_y0 = barra.front().cy - d * 0.5f - padV;
+	dock_y1 = barra.back().cy + d * 0.5f + padV;
+	if(nacc > 0 && nacc < n)
+		dock_div1 = (barra[nacc - 1].cy + barra[nacc].cy) * 0.5f;
+	if(hay_salir && n >= 2)
+		dock_div2 = (barra[n - 2].cy + barra[n - 1].cy) * 0.5f;
 }
 
 // ---------------------------------------------------------------------------
 // Musica del duelo: suena lo que haya en sound/fino/musica; boton en la barra con encendido y volumen
+} // namespace
+
 void AplicarVolumen(int v) {
 	v = std::max(0, std::min(100, v));
 	gGameConfig->musicVolume = v;
 	gSoundManager->SetMusicVolume(v / 100.0 * 0.5); // la musica viene mucho mas fuerte que los efectos
 }
+
+namespace {
 
 void MusicaTick() {
 	if(!mainGame->dInfo.isInDuel)
@@ -641,37 +696,61 @@ void DibujarPanelMusica(float s) {
 	if(!bm)
 		return;
 	// dos filas: [encender] [siguiente] nombre de la cancion / barra de volumen
-	const float x1 = bm->cx - bm->d * 0.8f, x0 = x1 - 230 * s, y0 = bm->cy - 27 * s, y1 = bm->cy + 27 * s;
-	RectV(x0, y0, x1, y1, SColor(240, 36, 36, 39), SColor(240, 14, 14, 16));
-	Contorno(x0, y0, x1 - 1, y1 - 1, 1, SColor(210, 215, 170, 60));
+	const float x1 = dock_x0 - 8 * s, x0 = x1 - 242 * s, y0 = bm->cy - 30 * s, y1 = bm->cy + 30 * s;
+	if(!PanelVidrio(x0, y0, x1, y1, SColor(188, 16, 20, 34), SColor(220, 9, 12, 22), SColor(185, 222, 182, 82), 10.f, 1.f, 0.95f)) {
+		RectV(x0, y0, x1, y1, SColor(240, 22, 24, 34), SColor(240, 12, 14, 22));
+		Contorno(x0, y0, x1 - 1, y1 - 1, 1, SColor(210, 215, 170, 60));
+	}
 	r_musica_panel = irr::core::recti((int)x0, (int)y0, (int)x1, (int)y1);
-	const float fy = y0 + 15 * s, bd = 21 * s;
-	float bx = x0 + 15 * s;
+	const auto raton = mainGame->device->getCursorControl()->getPosition();
+	const float fy = y0 + 18 * s, bd = 22 * s;
+	float bx = x0 + 18 * s;
 	r_musica_boton = irr::core::recti((int)(bx - bd / 2), (int)(fy - bd / 2), (int)(bx + bd / 2), (int)(fy + bd / 2));
-	Icono(tDisco, bx, fy, bd, musica_on ? SColor(255, 215, 160, 40) : SColor(255, 70, 70, 75));
-	IconoAtlas(musica_on ? 26 : 27, bx, fy, bd * 0.55f, SColor(255, 255, 250, 235));
-	bx += 25 * s;
+	const bool sobre_play = r_musica_boton.isPointInside(raton);
+	if(!PillSDF(bx - bd / 2, fy - bd / 2, bx + bd / 2, fy + bd / 2,
+				musica_on ? SColor(235, 226, 178, 66) : SColor(sobre_play ? 160 : 110, 44, 52, 72),
+				musica_on ? SColor(235, 176, 126, 34) : SColor(sobre_play ? 175 : 125, 26, 32, 46),
+				musica_on ? SColor(235, 255, 228, 140) : SColor(140, 148, 166, 198),
+				bd * 0.5f, std::max(1.f, s), 0.55f))
+		Icono(tDisco, bx, fy, bd, musica_on ? SColor(255, 215, 160, 40) : SColor(255, 70, 70, 75));
+	IconoAtlas(musica_on ? 26 : 27, bx, fy, bd * 0.54f, musica_on ? SColor(255, 24, 20, 14) : SColor(255, 236, 240, 250));
+
+	bx += 27 * s;
 	r_musica_sig = irr::core::recti((int)(bx - bd / 2), (int)(fy - bd / 2), (int)(bx + bd / 2), (int)(fy + bd / 2));
-	const bool sobre_sig = r_musica_sig.isPointInside(mainGame->device->getCursorControl()->getPosition());
-	Icono(tDisco, bx, fy, bd, sobre_sig ? SColor(255, 235, 185, 60) : SColor(255, 60, 60, 66));
-	IconoAtlas(28, bx, fy, bd * 0.55f, SColor(255, 255, 250, 235));
+	const bool sobre_sig = r_musica_sig.isPointInside(raton);
+	if(!PillSDF(bx - bd / 2, fy - bd / 2, bx + bd / 2, fy + bd / 2,
+				sobre_sig ? SColor(195, 78, 68, 42) : SColor(120, 34, 40, 56),
+				sobre_sig ? SColor(210, 48, 40, 24) : SColor(140, 20, 24, 36),
+				sobre_sig ? SColor(215, 236, 192, 86) : SColor(110, 130, 148, 182),
+				bd * 0.5f, std::max(1.f, s), 0.45f))
+		Icono(tDisco, bx, fy, bd, sobre_sig ? SColor(255, 235, 185, 60) : SColor(255, 60, 60, 66));
+	IconoAtlas(28, bx, fy, bd * 0.54f, sobre_sig ? SColor(255, 255, 235, 175) : SColor(255, 228, 234, 248));
+
 	if(fMini) {
-		std::wstring nombre = musica_nombre.empty() ? L"Música" : musica_nombre;
-		const int ancho = (int)(x1 - bx - 20 * s);
+		std::wstring nombre = musica_nombre.empty() ? Tr(L"Music", L"Música") : musica_nombre;
+		const int ancho = (int)(x1 - bx - 22 * s);
 		while(nombre.size() > 3 && AnchoTexto(fMini, nombre) > ancho)
 			nombre = nombre.substr(0, nombre.size() - 4) + L"…";
-		Texto(fMini, nombre, irr::core::recti((int)(bx + 14 * s), (int)(fy - 9 * s), (int)(x1 - 6 * s), (int)(fy + 9 * s)), SColor(255, 255, 215, 110), false);
+		Texto(fMini, nombre, irr::core::recti((int)(bx + 15 * s), (int)(fy - 9 * s), (int)(x1 - 8 * s), (int)(fy + 9 * s)), SColor(255, 248, 226, 152), false);
 	}
-	// barra de volumen
-	const float by = y1 - 14 * s;
-	const float tx0 = x0 + 12 * s, tx1 = x1 - 40 * s;
-	r_musica_barra = irr::core::recti((int)(tx0 - 6), (int)(by - 9 * s), (int)(tx1 + 6), (int)(by + 9 * s));
+	// barra de volumen moderna
+	const float by = y1 - 15 * s;
+	const float tx0 = x0 + 14 * s, tx1 = x1 - 42 * s;
+	r_musica_barra = irr::core::recti((int)(tx0 - 6), (int)(by - 10 * s), (int)(tx1 + 6), (int)(by + 10 * s));
 	const float vol = clamp01(gGameConfig->musicVolume / 100.f);
-	RectV(tx0, by - 2 * s, tx1, by + 2 * s, SColor(255, 75, 75, 80), SColor(255, 50, 50, 54));
-	RectV(tx0, by - 2 * s, tx0 + (tx1 - tx0) * vol, by + 2 * s, SColor(255, 255, 215, 90), SColor(255, 215, 155, 35));
-	Icono(tDisco, tx0 + (tx1 - tx0) * vol, by, 11 * s, SColor(255, 255, 228, 130));
+	const float knobX = tx0 + (tx1 - tx0) * vol;
+	if(!PillSDF(tx0, by - 2.5f * s, tx1, by + 2.5f * s, SColor(150, 56, 66, 88), SColor(165, 38, 44, 62), SColor(75, 140, 156, 190), 2.5f * s, 0.f, 0.f))
+		RectV(tx0, by - 2 * s, tx1, by + 2 * s, SColor(255, 75, 75, 80), SColor(255, 50, 50, 54));
+	if(knobX > tx0 + 2.f) {
+		if(!PillSDF(tx0, by - 2.5f * s, knobX, by + 2.5f * s, SColor(255, 246, 206, 92), SColor(255, 208, 152, 42), SColor(0, 0, 0, 0), 2.5f * s, 0.f, 0.4f))
+			RectV(tx0, by - 2 * s, knobX, by + 2 * s, SColor(255, 255, 215, 90), SColor(255, 215, 155, 35));
+	}
+	Brillo({ knobX, by }, 14 * s, escala(SColor(255, 246, 206, 92), 0.35f));
+	if(!PillSDF(knobX - 5.5f * s, by - 5.5f * s, knobX + 5.5f * s, by + 5.5f * s,
+				SColor(255, 255, 238, 170), SColor(255, 224, 174, 64), SColor(255, 255, 250, 228), 5.5f * s, std::max(1.f, s), 0.7f))
+		Icono(tDisco, knobX, by, 11 * s, SColor(255, 255, 228, 130));
 	if(fMini)
-		Texto(fMini, std::to_wstring((int)std::lround(vol * 100)) + L"%", irr::core::recti((int)(tx1 + 6), (int)(by - 9 * s), (int)x1, (int)(by + 9 * s)), SColor(255, 240, 240, 240), true);
+		Texto(fMini, std::to_wstring((int)std::lround(vol * 100)) + L"%", irr::core::recti((int)(tx1 + 6), (int)(by - 9 * s), (int)(x1 - 4 * s), (int)(by + 9 * s)), SColor(235, 226, 232, 246), true);
 }
 
 bool ClicMusica(const irr::SEvent& ev) {
@@ -731,56 +810,125 @@ void DibujarBarra(float dt) {
 		return;
 	const float H = (float)g->driver->getScreenSize().Height, s = H / 640.f;
 	const auto raton = g->device->getCursorControl()->getPosition();
-	const std::wstring* ayuda = nullptr;
-	float ax = 0, ay = 0;
+
+	// 1) Capsula vertical Glassmorphism flotante detras de los botones
+	if(!PanelVidrio(dock_x0, dock_y0, dock_x1, dock_y1,
+					SColor(170, 14, 18, 30), SColor(206, 8, 11, 20),
+					SColor(145, 218, 180, 86), 12.f, 1.f, 0.92f)) {
+		RectV(dock_x0, dock_y0, dock_x1, dock_y1, SColor(232, 16, 20, 30), SColor(240, 10, 12, 20));
+		Contorno(dock_x0, dock_y0, dock_x1 - 1, dock_y1 - 1, 1, SColor(145, 210, 174, 80));
+	}
+	// Divisores sutiles entre secciones (Acciones / Herramientas / Salir)
+	auto Div = [&](float y, SColor c) {
+		if(y <= 0.f) return;
+		const float pad = 6 * s;
+		RectH(dock_x0 + pad, y - 0.5f * s, dock_x1 - pad, y + 0.5f * s, c, SColor(c.getAlpha() / 3, c.getRed(), c.getGreen(), c.getBlue()));
+	};
+	Div(dock_div1, SColor(115, 218, 180, 92));
+	Div(dock_div2, SColor(125, 230, 98, 110));
+
+	auto MezclaCol = [](SColor a, SColor b, float k) -> SColor {
+		k = clamp01(k);
+		return SColor(
+			(irr::u32)(a.getAlpha() + (b.getAlpha() - a.getAlpha()) * k),
+			(irr::u32)(a.getRed() + (b.getRed() - a.getRed()) * k),
+			(irr::u32)(a.getGreen() + (b.getGreen() - a.getGreen()) * k),
+			(irr::u32)(a.getBlue() + (b.getBlue() - a.getBlue()) * k));
+	};
+
+	const BotonB* tooltipBtn = nullptr;
 	for(size_t i = 0; i < barra.size(); ++i) {
 		auto& b = barra[i];
 		const bool encima = b.r.isPointInside(raton);
 		float& ht = hover_t[std::min<size_t>(i, 15)];
-		ht = clamp01(ht + (encima ? dt / 60.f : -dt / 160.f));
-		// 10 al soltar: rebota (se infla y vuelve) y suelta un aro de luz
+		ht = clamp01(ht + (encima ? dt / 55.f : -dt / 150.f));
+		const float he = easeOutCubic(ht);
+
 		const float tp = reloj_barra - pulso_t[std::min<size_t>(i, 15)];
-		const float rebote = (tp >= 0 && tp < 360) ? std::sin(tp / 360.f * irr::core::PI * 2.f) * std::exp(-tp / 140.f) : 0;
-		const float k = 1 + 0.12f * easeOutCubic(ht) - ((int)i == apretado && encima ? 0.14f : 0) + 0.2f * rebote;
-		const float d = b.d * k, cx = b.cx, cy = b.cy;
-		if(BotonAtlas(b.celda, cx, cy, d, easeOutCubic(ht), b.presionado)) {
-		} else if(b.tab >= 0) {
-			// pestanas: circulo azul brillante con aro violeta
-			if(b.presionado)
-				Brillo({ cx, cy }, d * 2.2f, SColor(255, 255, 190, 60));
-			Icono(tDisco, cx, cy, d * 1.1f, SColor(255, 215, 165, 45));
-			Icono(tDisco, cx, cy, d * 0.94f, b.presionado ? SColor(255, 200, 145, 25) : SColor(255, 42, 43, 47));
-			Icono(tDisco, cx, cy + d * 0.12f, d * 0.7f, escala(SColor(255, 150, 150, 155), 0.18f), true);
-			Icono(tDisco, cx, cy - d * 0.2f, d * 0.5f, escala(SColor(255, 255, 255, 255), 0.16f), true);
-			IconoAtlas(b.celda, cx, cy, d * 0.52f, SColor(255, 255, 230, 160));
-		} else {
-			// acciones: circulo azul marino con aro blanco
-			if(b.presionado)
-				Brillo({ cx, cy }, d * 2.f, SColor(255, 255, 200, 90));
-			Icono(tDisco, cx, cy, d * 1.08f, SColor(255, 160, 162, 168));
-			Icono(tDisco, cx, cy, d * 0.9f, b.presionado ? SColor(255, 200, 145, 25) : SColor(255, 24, 24, 27));
-			Icono(tDisco, cx, cy - d * 0.2f, d * 0.5f, escala(SColor(255, 255, 255, 255), 0.13f), true);
-			IconoAtlas(b.celda, cx, cy, d * 0.5f, SColor(255, 240, 244, 252));
+		const float rebote = (tp >= 0 && tp < 320) ? std::sin(tp / 320.f * irr::core::PI * 2.f) * std::exp(-tp / 130.f) : 0.f;
+		const float k = 1.f + 0.06f * he - ((int)i == apretado && encima ? 0.09f : 0.f) + 0.10f * rebote;
+		const float tile = b.d * k;
+		const float cx = b.cx, cy = b.cy;
+		const float half = tile * 0.5f;
+		const float activeF = b.presionado ? 1.f : 0.f;
+		const float energy = std::max(activeF, he * 0.85f);
+
+		// Halo suave detras de botones activos o en hover
+		if(energy > 0.02f)
+			Brillo({ cx, cy }, tile * 1.9f, escala(b.acento, (b.presionado ? 0.34f : 0.22f * he)));
+
+		// Fondo redondeado SDF del boton dentro del dock
+		const SColor baseTop = b.peligro ? SColor(65, 62, 22, 28) : SColor(52, 34, 42, 62);
+		const SColor baseBot = b.peligro ? SColor(80, 42, 14, 18) : SColor(68, 20, 26, 40);
+		const SColor actTop = SColor(b.presionado ? 210 : 155,
+			(irr::u32)(28 + b.acento.getRed() * 0.42f),
+			(irr::u32)(30 + b.acento.getGreen() * 0.42f),
+			(irr::u32)(38 + b.acento.getBlue() * 0.42f));
+		const SColor actBot = SColor(b.presionado ? 225 : 175,
+			(irr::u32)(16 + b.acento.getRed() * 0.26f),
+			(irr::u32)(18 + b.acento.getGreen() * 0.26f),
+			(irr::u32)(24 + b.acento.getBlue() * 0.26f));
+		const SColor fillTop = MezclaCol(baseTop, actTop, energy);
+		const SColor fillBot = MezclaCol(baseBot, actBot, energy);
+		const SColor borderBase = b.peligro ? SColor(75, 220, 88, 102) : SColor(48, 148, 166, 202);
+		const SColor borderAct = SColor(b.presionado ? 240 : 195, b.acento.getRed(), b.acento.getGreen(), b.acento.getBlue());
+		const SColor borderCol = MezclaCol(borderBase, borderAct, energy);
+
+		if(!PillSDF(cx - half, cy - half, cx + half, cy + half, fillTop, fillBot, borderCol, 7.5f * s, std::max(1.f, 1.05f * s), b.presionado ? 0.72f : (0.32f + 0.35f * he))) {
+			RectV(cx - half, cy - half, cx + half, cy + half, fillTop, fillBot);
+			Contorno(cx - half, cy - half, cx + half - 1, cy + half - 1, 1, borderCol);
 		}
-		if(tp >= 0 && tp < 380) {
-			const float q = tp / 380.f;
-			Icono(tAnillo, cx, cy, d * (1.1f + 1.4f * easeOutCubic(q)), escala(SColor(255, 140, 200, 255), 0.9f * (1 - q)), true);
-			Brillo({ cx, cy }, d * 2.4f, escala(SColor(255, 255, 255, 255), 0.5f * (1 - q) * (1 - q)));
+
+		// Indicador lateral derecho luminoso cuando la opcion/pestana esta activa
+		if(b.presionado) {
+			const float ih = tile * 0.46f;
+			const float ix1 = dock_x1 - 1.5f * s, ix0 = ix1 - 2.6f * s;
+			if(!PillSDF(ix0, cy - ih * 0.5f, ix1, cy + ih * 0.5f, b.acento, b.acento, SColor(0, 0, 0, 0), 1.3f * s, 0.f, 0.f))
+				RectV(ix0, cy - ih * 0.5f, ix1, cy + ih * 0.5f, b.acento, b.acento);
 		}
-		if(encima && !b.ayuda.empty()) {
-			ayuda = &b.ayuda;
-			ax = cx - d * 0.5f - 8 * s;
-			ay = cy;
+
+		// Icono vectorial limpio de iconos.png con tinte semantico
+		const SColor icoIdle = b.peligro ? SColor(225, 245, 168, 174) : SColor(225, 210, 220, 238);
+		const SColor icoActive = b.presionado
+			? SColor(255, 255, 250, 236)
+			: MezclaCol(icoIdle, SColor(255, 255, 255, 255), he);
+		IconoAtlas(b.celda, cx, cy, tile * 0.56f, icoActive);
+
+		// Onda de pulso al hacer clic
+		if(tp >= 0 && tp < 340) {
+			const float q = tp / 340.f;
+			Icono(tAnillo, cx, cy, tile * (1.05f + 1.25f * easeOutCubic(q)), escala(b.acento, 0.85f * (1.f - q)), true);
 		}
+
+		if(encima && !b.ayuda.empty())
+			tooltipBtn = &b;
 	}
+
 	DibujarPanelMusica(s);
-	if(ayuda && fMini && !musica_abierta) {
-		const int w = AnchoTexto(fMini, *ayuda) + (int)(14 * s);
-		const float h = 20 * s;
-		const float x0 = ax - w, x1 = ax;
-		RectV(x0, ay - h / 2, x1, ay + h / 2, SColor(235, 30, 30, 33), SColor(235, 14, 14, 16));
-		Contorno(x0, ay - h / 2, x1 - 1, ay + h / 2 - 1, 1, SColor(170, 215, 170, 60));
-		Texto(fMini, *ayuda, irr::core::recti((int)x0, (int)(ay - h / 2), (int)x1, (int)(ay + h / 2)), SColor(255, 240, 244, 252), true);
+
+	// 2) Tooltip flotante Glassmorphism a la izquierda del dock
+	if(tooltipBtn && fMini && !musica_abierta) {
+		const int tw = AnchoTexto(fMini, tooltipBtn->ayuda);
+		const float padX = 11 * s;
+		const float barW = 3 * s;
+		const float w = (float)tw + padX * 2.f + barW + 4 * s;
+		const float h = 24 * s;
+		const float x1 = dock_x0 - 8 * s, x0 = x1 - w;
+		const float y0 = tooltipBtn->cy - h * 0.5f, y1 = tooltipBtn->cy + h * 0.5f;
+		const SColor tb(185, tooltipBtn->acento.getRed(), tooltipBtn->acento.getGreen(), tooltipBtn->acento.getBlue());
+
+		if(!PanelVidrio(x0, y0, x1, y1, SColor(196, 16, 20, 34), SColor(224, 10, 13, 22), tb, 7.f, 1.f, 0.92f)) {
+			RectV(x0, y0, x1, y1, SColor(238, 18, 22, 34), SColor(242, 11, 14, 22));
+			Contorno(x0, y0, x1 - 1, y1 - 1, 1, tb);
+		}
+		// Barra de acento a la izquierda del tooltip
+		const float bx0 = x0 + 4.5f * s, by0 = y0 + 5.f * s, by1 = y1 - 5.f * s;
+		if(!PillSDF(bx0, by0, bx0 + barW, by1, tooltipBtn->acento, Oscuro(tooltipBtn->acento, 0.72f), SColor(0, 0, 0, 0), 1.5f * s, 0.f, 0.f))
+			RectV(bx0, by0, bx0 + barW, by1, tooltipBtn->acento, Oscuro(tooltipBtn->acento, 0.72f));
+
+		Texto(fMini, tooltipBtn->ayuda,
+			  irr::core::recti((int)(bx0 + barW + 6 * s), (int)y0, (int)(x1 - 6 * s), (int)y1),
+			  SColor(250, 242, 245, 252), false);
 	}
 }
 
@@ -788,10 +936,36 @@ void Pulsar(const BotonB& b) {
 	auto g = mainGame;
 	if(b.tab == TAB_MUSICA) {
 		musica_abierta = !musica_abierta;
+		if(musica_abierta) {
+			CerrarLogDuelo();
+			CerrarAjustesDuelo();
+		}
 		return;
 	}
 	if(b.tab == TAB_FONDO) {
 		CambiarFondo();
+		return;
+	}
+	if(b.tab == 2) {
+		AlternarChatVisible();
+		return;
+	}
+	if(b.tab == 1) {
+		AlternarLogAbierto();
+		if(LogAbierto()) {
+			pestana = -1;
+			musica_abierta = false;
+			CerrarAjustesDuelo();
+		}
+		return;
+	}
+	if(b.tab == 3) {
+		AlternarAjustesAbierto();
+		if(AjustesAbierto()) {
+			pestana = -1;
+			musica_abierta = false;
+			CerrarLogDuelo();
+		}
 		return;
 	}
 	if(b.tab >= 0) {
@@ -822,11 +996,12 @@ void AvanzarAnim(float dt) {
 }
 } // namespace
 
+float DockIzquierda() {
+	return barra.empty() ? 0.f : dock_x0;
+}
+
 void ProbarBarra();
 // ---- llamadas desde el hilo del duelo (con el candado tomado)
-
-void Quemar(ClientCard* pcard, bool cara, irr::core::vector3df desde, irr::core::vector3df hasta);
-float QuemaTotal();
 
 int Viajar(ClientCard* pcard, uint32_t desde, uint32_t hasta, uint32_t razon, uint32_t pos_antes, bool control) {
 	if(AnimOff() || !pcard)
@@ -885,7 +1060,7 @@ int Viajar(ClientCard* pcard, uint32_t desde, uint32_t hasta, uint32_t razon, ui
 		frames = AFrames(QuemaTotal());
 		mainGame->dField.MoveCard(pcard, (float)frames);
 		Registrar(pcard, tipo, frames, 0);
-		Quemar(pcard, (pos_antes & POS_FACEUP) != 0, desde3, pcard->curPos + pcard->dPos * (float)pcard->aniFrame);
+		Quemar(pcard, (pos_antes & POS_FACEUP) != 0, desde3, pcard->curPos + pcard->dPos * (float)pcard->aniFrame, (hasta & LOCATION_REMOVED) != 0);
 		return frames;
 	}
 	mainGame->dField.MoveCard(pcard, (float)frames);
@@ -994,8 +1169,7 @@ void DibujarAnimCampo() {
 		if(it->t >= it->dur) {
 			if(!rotas.erase(it->carta))
 				Llegada(*it);
-			arcos.erase(it->carta);
-			alturas.erase(it->carta);
+			LimpiarArco(it->carta);
 			it = viajes.erase(it);
 			continue;
 		}
@@ -1079,18 +1253,27 @@ bool PestanaAbierta(bool duelo) {
 }
 
 bool Barra(const irr::SEvent& ev) {
+	// Si el chat flotante esta recibiendo texto, capturar teclado antes que cualquier atajo de duelo
+	if(ChatCapturandoTeclado() && ev.EventType == irr::EET_KEY_INPUT_EVENT && EventoChatDuelo(ev))
+		return true;
 	if(ClicManos(ev))
 		return true;
 	if(mainGame->dInfo.isInDuel && ClicInspeccion(ev))
 		return true;
 	if(mainGame->dInfo.isInDuel && ClicPeligros(ev))
 		return true;
+	if(mainGame->dInfo.isInDuel && TeclaBarraLista(ev))
+		return true;
 	if(mainGame->dInfo.isInDuel && TeclaMenus(ev))
 		return true;
+	if(mainGame->dInfo.isInDuel && ev.EventType == irr::EET_KEY_INPUT_EVENT && EventoChatDuelo(ev))
+		return true;
 	// 19 Jakob: como en otros juegos, Esc (o clic derecho fuera) cierra el panel abierto
-	if(mainGame->dInfo.isInDuel && ev.EventType == irr::EET_KEY_INPUT_EVENT && ev.KeyInput.PressedDown && ev.KeyInput.Key == irr::KEY_ESCAPE && (musica_abierta || pestana >= 0)) {
+	if(mainGame->dInfo.isInDuel && ev.EventType == irr::EET_KEY_INPUT_EVENT && ev.KeyInput.PressedDown && ev.KeyInput.Key == irr::KEY_ESCAPE && (musica_abierta || pestana >= 0 || LogAbierto() || AjustesAbierto())) {
 		musica_abierta = false;
 		pestana = -1;
+		CerrarLogDuelo();
+		CerrarAjustesDuelo();
 		return true;
 	}
 	if(mainGame->dInfo.isInDuel && ev.EventType == irr::EET_MOUSE_INPUT_EVENT && ev.MouseInput.Event == irr::EMIE_RMOUSE_LEFT_UP && musica_abierta) {
@@ -1101,9 +1284,15 @@ bool Barra(const irr::SEvent& ev) {
 		return false;
 	if(PanelMouseEvento(ev))
 		return true;
+	if(EventoLogDuelo(ev))
+		return true;
+	if(EventoAjustesDuelo(ev))
+		return true;
 	if(ClicBarraLista(ev))
 		return true;
 	if(ClicMenus(ev))
+		return true;
+	if(EventoChatDuelo(ev))
 		return true;
 	if(ClicFases(ev))
 		return true;
@@ -1141,3 +1330,31 @@ bool Barra(const irr::SEvent& ev) {
 		return false;
 	}
 }
+
+bool MusicaAbierta() {
+	return musica_abierta;
+}
+
+void AbrirMusica(bool abrir) {
+	musica_abierta = abrir;
+}
+
+bool PestanaLegacyAbierta() {
+	return pestana >= 0;
+}
+
+void DetenerMusicaDuelo() {
+	if(musica_tocando) {
+		gSoundManager->StopMusic();
+		musica_tocando = false;
+	}
+	musica_indice = -1;
+	if(musica_apago_edopro) {
+		musica_apago_edopro = false;
+		gGameConfig->enablemusic = true;
+		gSoundManager->EnableMusic(true);
+	}
+}
+
+} // namespace fino
+} // namespace ygo

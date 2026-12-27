@@ -1,3 +1,8 @@
+#include "../fino_internal.h"
+
+namespace ygo {
+namespace fino {
+
 // ---------------------------------------------------------------------------
 // Principios de animacion (Disney) y leyes de diseno aplicados al movimiento de las cartas.
 // Ver PRINCIPIOS.md en la raiz del proyecto: ahi se explica que hace cada parte.
@@ -162,7 +167,7 @@ void DibujarSombrasVuelo() {
 // 3 puesta en escena: durante un ataque el tablero se apaga un poco y las cartas resaltan
 float foco_escena = 0;
 void DibujarFocoEscena(float dt) {
-	const bool atacando = A.carta && A.t >= 0;
+	const bool atacando = AtaqueEnCurso();
 	const float meta = (atacando && !AnimOff()) ? 1.f : 0.f;
 	foco_escena += (meta - foco_escena) * clamp01(dt / (meta > foco_escena ? 90.f : 220.f));
 	if(foco_escena < 0.01f)
@@ -187,3 +192,6 @@ void ReiniciarPrincipios() {
 	aterrizajes.clear();
 	foco_escena = 0;
 }
+
+} // namespace fino
+} // namespace ygo

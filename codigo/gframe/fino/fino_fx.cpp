@@ -1,103 +1,12 @@
 // EDOPro Fino: invocacion animada (presentacion grande, caida con peso, impacto con particulas).
 // Solo dibuja: no cambia reglas, mensajes ni nada que vaya al servidor.
-#include "fino_fx.h"
-#include <algorithm>
-#include <fstream>
-#include <functional>
-#include <mutex>
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#include <cstdio>
-#include <cstdlib>
-#include <cwchar>
-#include <string>
-namespace {
-inline std::string fino_w2u8(const wchar_t* ws) {
-	if(!ws) return {};
-	std::string out;
-	for(; *ws; ++ws) {
-		unsigned int c = (unsigned int)*ws;
-		if(c < 0x80) {
-			out.push_back((char)c);
-		} else if(c < 0x800) {
-			out.push_back((char)(0xC0 | (c >> 6)));
-			out.push_back((char)(0x80 | (c & 0x3F)));
-		} else if(c < 0x10000) {
-			out.push_back((char)(0xE0 | (c >> 12)));
-			out.push_back((char)(0x80 | ((c >> 6) & 0x3F)));
-			out.push_back((char)(0x80 | (c & 0x3F)));
-		} else {
-			out.push_back((char)(0xF0 | (c >> 18)));
-			out.push_back((char)(0x80 | ((c >> 12) & 0x3F)));
-			out.push_back((char)(0x80 | ((c >> 6) & 0x3F)));
-			out.push_back((char)(0x80 | (c & 0x3F)));
-		}
-	}
-	return out;
-}
-inline int _waccess(const wchar_t* path, int mode) {
-	if(!path) return -1;
-	return access(fino_w2u8(path).c_str(), mode == 0 ? F_OK : mode);
-}
-inline FILE* _wfopen(const wchar_t* path, const wchar_t* mode) {
-	if(!path || !mode) return nullptr;
-	return fopen(fino_w2u8(path).c_str(), fino_w2u8(mode).c_str());
-}
-inline const wchar_t* _wgetenv(const wchar_t* name) {
-	if(!name) return nullptr;
-	const char* v = std::getenv(fino_w2u8(name).c_str());
-	if(!v) return nullptr;
-	static thread_local std::wstring buf;
-	buf.clear();
-	for(const unsigned char* p = (const unsigned char*)v; *p; ++p)
-		buf.push_back((wchar_t)*p);
-	return buf.c_str();
-}
-inline int _wtoi(const wchar_t* s) {
-	return s ? (int)std::wcstol(s, nullptr, 10) : 0;
-}
-}
-#endif
-#include <chrono>
-#include <cmath>
-#include <cstdlib>
-#include <random>
-#include <string>
-#include <vector>
-#include <unordered_map>
-#include <cstring>
-#include <irrlicht.h>
-#include "config.h"
-#include "common.h"
-#include "game.h"
-#include "game_config.h"
-#include "client_card.h"
-#include "data_manager.h"
-#include "image_manager.h"
-#include "materials.h"
-#include "deck_manager.h"
-#include "server_lobby.h"
-#include "CGUIImageButton/CGUIImageButton.h"
-#include "utils_gui.h"
-#include "ResizeablePanel/ResizeablePanel.h"
-#include "sound_manager.h"
-#include "CGUITTFont/CGUITTFont.h"
-#include "CGUICustomTabControl/CGUICustomTabControl.h"
+#include "fino_internal.h"
 
 namespace ygo {
 namespace fino {
 namespace {
 
-using irr::core::vector2df;
-using irr::video::SColor;
-
 // ---------- tiempos (ms) ----------
-constexpr float GRANDE_ENTRA = 280.f;    // la carta aparece grande
-constexpr float GRANDE_CAIDA = 1150.f;   // empieza a bajar
-constexpr float GRANDE_IMPACTO = 1520.f; // toca el campo
-constexpr float GRANDE_FIN = 2250.f;
 constexpr float CHICA_IMPACTO = 0.f;
 constexpr float CHICA_FIN = 700.f;
 
@@ -131,25 +40,13 @@ struct Estado {
 	float emitir = 0;
 } E;
 
-irr::video::ITexture* tBrillo = nullptr; // punto de luz suave
-irr::video::ITexture* tAnillo = nullptr; // aro de luz
-irr::video::ITexture* tRayo = nullptr;   // haz vertical
-irr::video::ITexture* tBlanco = nullptr;
 irr::video::ITexture* tLado = nullptr;   // canto metalico del tablero
 irr::video::ITexture* tCartaHD = nullptr;
 uint32_t codigoHD = 0;
 std::mt19937 rng{ 1234 };
+} // namespace
 
 float azar(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); }
-float clamp01(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
-float easeOutBack(float x) { const float c1 = 1.70158f, c3 = c1 + 1; return 1 + c3 * std::pow(x - 1, 3.f) + c1 * std::pow(x - 1, 2.f); }
-float easeOutCubic(float x) { return 1 - std::pow(1 - x, 3.f); }
-float easeInCubic(float x) { return x * x * x; }
-float easeInOutSine(float x) { return -(std::cos(irr::core::PI * x) - 1) / 2; }
-SColor escala(SColor c, float f) {
-	f = clamp01(f);
-	return SColor(c.getAlpha() * f, c.getRed() * f, c.getGreen() * f, c.getBlue() * f);
-}
 
 irr::video::ITexture* CrearTextura(irr::video::IVideoDriver* driver, const char* nombre, int w, int h, float (*f)(float, float)) {
 	auto img = driver->createImage(irr::video::ECF_A8R8G8B8, irr::core::dimension2du(w, h));
@@ -163,6 +60,11 @@ irr::video::ITexture* CrearTextura(irr::video::IVideoDriver* driver, const char*
 	img->drop();
 	return tex;
 }
+
+irr::video::ITexture* tBrillo = nullptr; // punto de luz suave
+irr::video::ITexture* tAnillo = nullptr; // aro de luz
+irr::video::ITexture* tRayo = nullptr;   // haz vertical
+irr::video::ITexture* tBlanco = nullptr;
 
 void IniciarTexturas() {
 	if(tBrillo)
@@ -197,7 +99,7 @@ void IniciarTexturas() {
 
 bool alfa_textura = false; // true: usar la transparencia de la textura (iconos)
 // Dibuja un cuadrilatero texturizado en coordenadas de pantalla (0=sup-izq, 1=sup-der, 2=inf-izq, 3=inf-der).
-void Quad4(irr::video::ITexture* tex, const vector2df c[4], const SColor col[4], bool sumar, irr::core::rectf uv = { 0, 0, 1, 1 }) {
+void Quad4(irr::video::ITexture* tex, const vector2df c[4], const SColor col[4], bool sumar, irr::core::rectf uv) {
 	auto driver = mainGame->driver;
 	const auto pantalla = driver->getScreenSize();
 	irr::video::S3DVertex v[4];
@@ -220,6 +122,7 @@ void Quad4(irr::video::ITexture* tex, const vector2df c[4], const SColor col[4],
 	m.TextureLayer[0].Texture = tex;
 	m.TextureLayer[0].TextureWrapU = irr::video::ETC_CLAMP_TO_EDGE;
 	m.TextureLayer[0].TextureWrapV = irr::video::ETC_CLAMP_TO_EDGE;
+	m.TextureLayer[0].BilinearFilter = true;
 	m.MaterialType = sumar ? irr::video::EMT_TRANSPARENT_ADD_COLOR : irr::video::EMT_TRANSPARENT_VERTEX_ALPHA;
 	if(alfa_textura && !sumar) {
 		m.MaterialType = irr::video::EMT_ONETEXTURE_BLEND;
@@ -243,17 +146,6 @@ void Quad4(irr::video::ITexture* tex, const vector2df c[4], const SColor col[4],
 void Quad(irr::video::ITexture* tex, const vector2df c[4], SColor color, bool sumar) {
 	const SColor col[4] = { color, color, color, color };
 	Quad4(tex, c, col, sumar);
-}
-
-// Rectangulo de color con degradado horizontal (izq, centro, der).
-void Rect3(float x0, float y0, float x1, float y1, SColor izq, SColor medio) {
-	const float xm = (x0 + x1) / 2;
-	const vector2df a[4] = { { x0, y0 }, { xm, y0 }, { x0, y1 }, { xm, y1 } };
-	const SColor ca[4] = { izq, medio, izq, medio };
-	Quad4(tBlanco, a, ca, false);
-	const vector2df b[4] = { { xm, y0 }, { x1, y0 }, { xm, y1 }, { x1, y1 } };
-	const SColor cb[4] = { medio, izq, medio, izq };
-	Quad4(tBlanco, b, cb, false);
 }
 
 // Rectangulo rotado alrededor de su centro.
@@ -285,6 +177,18 @@ bool EsquinasCampo(const ClientCard* pcard, vector2df out[4]) {
 	return true;
 }
 
+namespace {
+// Rectangulo de color con degradado horizontal (izq, centro, der).
+void Rect3(float x0, float y0, float x1, float y1, SColor izq, SColor medio) {
+	const float xm = (x0 + x1) / 2;
+	const vector2df a[4] = { { x0, y0 }, { xm, y0 }, { x0, y1 }, { xm, y1 } };
+	const SColor ca[4] = { izq, medio, izq, medio };
+	Quad4(tBlanco, a, ca, false);
+	const vector2df b[4] = { { xm, y0 }, { x1, y0 }, { xm, y1 }, { x1, y1 } };
+	const SColor cb[4] = { medio, izq, medio, izq };
+	Quad4(tBlanco, b, cb, false);
+}
+
 void EsquinasRect(vector2df centro, float w, float h, float ang, float inclinar, vector2df out[4]) {
 	// inclinar: simula un giro 3D (un lado se achica)
 	const float cs = std::cos(ang), sn = std::sin(ang);
@@ -296,14 +200,24 @@ void EsquinasRect(vector2df centro, float w, float h, float ang, float inclinar,
 		out[i] = vector2df( centro.X + loc[i].X * cs - loc[i].Y * sn, centro.Y + loc[i].X * sn + loc[i].Y * cs );
 }
 
-vector2df Centro(const vector2df c[4]) {
-	return { (c[0].X + c[1].X + c[2].X + c[3].X) / 4, (c[0].Y + c[1].Y + c[2].Y + c[3].Y) / 4 };
-}
+} // namespace
 
 void Sacudir(float fuerza, float dur) {
 	E.sacudida = 0;
 	E.sacudida_dur = dur;
 	E.sacudida_fuerza = fuerza;
+}
+
+void AgregarParticula(vector2df pos, vector2df vel, float vida, float tam, float gravedad, SColor color, bool raya) {
+	Particula p;
+	p.pos = pos;
+	p.vel = vel;
+	p.vida = p.vida_max = vida;
+	p.tam = tam;
+	p.gravedad = gravedad;
+	p.color = color;
+	p.raya = raya;
+	E.particulas.push_back(p);
 }
 
 void Impacto(vector2df centro, float alto) {
@@ -330,7 +244,21 @@ void Impacto(vector2df centro, float alto) {
 	}
 	if(E.extra)
 		Sacudir(0.42f, 750.f);
+	if((E.grande || E.extra) && (!gGameConfig || gGameConfig->ultra_duel_vfx) && mainGame && mainGame->driver) {
+		const auto scr = mainGame->driver->getScreenSize();
+		if(scr.Width > 0 && scr.Height > 0) {
+			shaders::TriggerShockwave(
+				centro.X / (float)scr.Width,
+				centro.Y / (float)scr.Height,
+				E.extra ? 0.62f : 0.50f,
+				E.extra ? 0.88f : 0.68f,
+				E.extra ? 0.044f : 0.032f,
+				E.tinte);
+		}
+	}
 }
+
+namespace {
 
 void EmitirMotas(vector2df centro, float w, float h, float dt) {
 	E.emitir += dt;
@@ -383,7 +311,6 @@ void Fuentes(float H) {
 
 void DibujarFranja(vector2df centro, float ancho, float alto, float aparecer) {
 	Fuentes(mainGame->driver->getScreenSize().Height);
-	auto driver = mainGame->driver;
 	const auto* datos = gDataManager->GetCardData(E.code);
 	const float a = clamp01(aparecer);
 	if(a <= 0)
@@ -446,7 +373,6 @@ std::wstring Env(const wchar_t* n) {
 }
 int capturas_hechas = 0;
 std::vector<float> capturas_pend;
-float t_captura_base = 0;
 
 void Capturar(const wchar_t* etiqueta) {
 	const auto dir = Env(L"FINO_CAPTURA");
@@ -649,6 +575,7 @@ void RayoDivino(const vector2df campo[4], float t);
 void DibujarAreas();
 void DibujarDestellos();
 void DibujarInspeccion();
+bool InspeccionActiva();
 void DibujarSelectores();
 void DibujarInfo3D();
 void DibujarPosicion3D();
@@ -860,9 +787,7 @@ void DevTick() {
 // HUD Fino (estilo Master Duel): vidas, contadores, aura de cartas fuertes,
 // panel lateral de la carta y arco de caida de las cartas que entran al campo
 // ============================================================================
-namespace {
 float reloj = 0; // ms
-irr::video::ITexture* tAura = nullptr;
 irr::video::ITexture* tEstrella = nullptr;
 irr::video::ITexture* tDisco = nullptr;
 irr::video::ITexture* tAro = nullptr;
@@ -872,12 +797,12 @@ irr::gui::CGUITTFont* fLP = nullptr;      // numero grande de vida
 irr::gui::CGUITTFont* fNom = nullptr;     // nombres / cabecera
 irr::gui::CGUITTFont* fPan = nullptr;     // datos del panel
 irr::gui::CGUITTFont* fMini = nullptr;    // textos chicos
-float fuentesH = 0;
 
-float suave(float a, float b, float x) {
-	const float t = clamp01((x - a) / (b - a));
-	return t * t * (3 - 2 * t);
-}
+irr::video::ITexture* tAura = nullptr;
+
+namespace {
+float fuentesH = 0;
+} // namespace
 
 void TexturasHUD() {
 	IniciarTexturas();
@@ -931,13 +856,6 @@ irr::gui::CGUITTFont* Fuente(const wchar_t* preferida, float tam) {
 	auto f = irr::gui::CGUITTFont::createTTFont(mainGame->env, tf, gGameConfig->fallbackFonts);
 	return f ? f : mainGame->textFont;
 }
-
-enum class EstiloFuente {
-	BLACK_ITALIC,
-	BLACK,
-	BOLD,
-	SEMIBOLD
-};
 
 const wchar_t* BuscarFuenteSistema(EstiloFuente estilo) {
 	auto elegir = [](std::initializer_list<const wchar_t*> candidatas) -> const wchar_t* {
@@ -1038,7 +956,7 @@ void FuentesHUD() {
 }
 
 // rectangulo con degradado vertical u horizontal
-void RectV(float x0, float y0, float x1, float y1, SColor arriba, SColor abajo, bool sumar = false) {
+void RectV(float x0, float y0, float x1, float y1, SColor arriba, SColor abajo, bool sumar) {
 	const vector2df c[4] = { { x0, y0 }, { x1, y0 }, { x0, y1 }, { x1, y1 } };
 	const SColor col[4] = { arriba, arriba, abajo, abajo };
 	Quad4(tBlanco, c, col, sumar);
@@ -1057,7 +975,7 @@ void Contorno(float x0, float y0, float x1, float y1, float g, SColor c) {
 	Linea(x0, y0, x0, y1, g, c);
 	Linea(x1, y0, x1, y1, g, c);
 }
-void Icono(irr::video::ITexture* t, float cx, float cy, float tam, SColor c, bool sumar = false) {
+void Icono(irr::video::ITexture* t, float cx, float cy, float tam, SColor c, bool sumar) {
 	const vector2df q[4] = { { cx - tam / 2, cy - tam / 2 }, { cx + tam / 2, cy - tam / 2 }, { cx - tam / 2, cy + tam / 2 }, { cx + tam / 2, cy + tam / 2 } };
 	alfa_textura = true;
 	Quad(t, q, c, sumar);
@@ -1096,10 +1014,8 @@ const char* NombreAtributo(uint32_t tipo, uint32_t attr) {
 	if(attr & 0x40) return "divino";
 	return nullptr;
 }
-const char* const NOMBRES_TIPO[25] = { "guerrero", "lanzador", "hada", "demonio", "zombi", "maquina", "aqua", "piro", "roca", "bestia_alada", "planta", "insecto",
-	"trueno", "dragon", "bestia", "guerrero_bestia", "dinosaurio", "pez", "serpiente_marina", "reptil", "psiquico", "bestia_divina", "creador_divino", "wyrm", "ciberso" };
 
-void Texto(irr::gui::CGUITTFont* f, const std::wstring& s, irr::core::recti r, SColor color, bool hcentro = false, const irr::core::recti* clip = nullptr) {
+void Texto(irr::gui::CGUITTFont* f, const std::wstring& s, irr::core::recti r, SColor color, bool hcentro, const irr::core::recti* clip) {
 	const irr::core::ustring txt(s.c_str());
 	// Solo sombra suave para texto claro (evita ensuciar texto oscuro sobre chips dorados)
 	if(color.getRed() + color.getGreen() + color.getBlue() > 300)
@@ -1151,29 +1067,72 @@ SColor ColorAtributo(uint32_t at) {
 	if(at & ATTRIBUTE_WIND) return SColor(255, 50, 160, 70);
 	return SColor(255, 200, 170, 60);
 }
-SColor Oscuro(SColor c, float f) {
-	return SColor(c.getAlpha(), (irr::u32)(c.getRed() * f), (irr::u32)(c.getGreen() * f), (irr::u32)(c.getBlue() * f));
-}
 
-struct VidaVis { float mostrado = -1; int ultimo = -1; float golpe = 0, cura = 0, flota = -1; std::wstring flota_txt; bool flota_dano = true; };
+namespace {
+const char* const NOMBRES_TIPO[25] = { "guerrero", "lanzador", "hada", "demonio", "zombi", "maquina", "aqua", "piro", "roca", "bestia_alada", "planta", "insecto",
+	"trueno", "dragon", "bestia", "guerrero_bestia", "dinosaurio", "pez", "serpiente_marina", "reptil", "psiquico", "bestia_divina", "creador_divino", "wyrm", "ciberso" };
+
+struct VidaVis {
+	float mostrado = -1.f;
+	float estela = -1.f;
+	float estela_espera = 0.f;
+	int max_lp = 8000;
+	bool max_init = false;
+	int ultimo = -1;
+	float golpe = 0.f;
+	float cura = 0.f;
+	float flota = -1.f;
+	std::wstring flota_txt;
+	bool flota_dano = true;
+	float hover = 0.f;
+	irr::core::recti rect = { 0, 0, 0, 0 };
+};
 int lpframe_antes = 0;
 VidaVis vida[2];
+
+SColor MezclarColorLP(SColor a, SColor b, float t) {
+	t = clamp01(t);
+	auto lerpU = [t](irr::u32 x, irr::u32 y) -> irr::u32 {
+		return (irr::u32)std::lround((float)x + ((float)y - (float)x) * t);
+	};
+	return SColor(lerpU(a.getAlpha(), b.getAlpha()), lerpU(a.getRed(), b.getRed()),
+				  lerpU(a.getGreen(), b.getGreen()), lerpU(a.getBlue(), b.getBlue()));
+}
+
+std::wstring FormatearLP(int v) {
+	if(v < 0) v = 0;
+	std::wstring s = std::to_wstring(v);
+	std::wstring out;
+	const size_t n = s.size();
+	for(size_t i = 0; i < n; ++i) {
+		if(i > 0 && (n - i) % 3 == 0)
+			out.push_back(L',');
+		out.push_back(s[i]);
+	}
+	return out;
+}
 
 std::unordered_map<const ClientCard*, float> arcos; // carta -> duracion total del arco (ms)
 std::unordered_map<const ClientCard*, float> alturas; // carta -> altura del salto de un viaje
 
-// emblema del jugador: circulo con aro dorado (tu) u hexagono (rival), con la inicial
-void Emblema(float cx, float cy, float tam, bool rival, const std::wstring& nombre, SColor col) {
-	// los dos perfiles con la misma forma: medallon redondo; dorado el tuyo, rojo el del rival
-	const SColor aro = rival ? SColor(255, 215, 70, 60) : SColor(255, 225, 180, 60);
-	Icono(tDisco, cx, cy, tam, SColor(255, 20, 16, 24));
+// emblema del jugador: medallon redondo con aro dorado (tu) o carmesi (rival), halo de turno y avatar/inicial
+void Emblema(float cx, float cy, float tam, bool rival, const std::wstring& nombre, SColor col, float auraTurno, float hoverBoost, float critPulse) {
+	const SColor aroBase = rival ? SColor(255, 224, 78, 66) : SColor(255, 236, 192, 74);
+	const SColor aro = MezclarColorLP(aroBase, SColor(255, 255, 240, 196), hoverBoost * 0.35f + auraTurno * 0.22f);
+	if(auraTurno > 0.02f || hoverBoost > 0.02f) {
+		const SColor haloCol = rival ? SColor(255, 235, 68, 56) : SColor(255, 255, 198, 64);
+		Brillo({ cx, cy }, tam * (1.65f + 0.15f * auraTurno), escala(haloCol, 0.24f * auraTurno + 0.16f * hoverBoost));
+	}
+	if(critPulse > 0.02f)
+		Brillo({ cx, cy }, tam * 1.85f, escala(SColor(255, 255, 52, 46), 0.32f * critPulse));
+	Icono(tDisco, cx, cy, tam * 1.03f, SColor(245, 12, 14, 22));
 	const bool cara = DibujarCara(rival ? 1 : 0, cx, cy, tam * 0.84f);
 	if(!cara)
-		Icono(tDisco, cx, cy, tam * 0.78f, Oscuro(col, 0.45f));
+		Icono(tDisco, cx, cy, tam * 0.78f, Oscuro(col, 0.44f));
 	Icono(tAro, cx, cy, tam, aro);
 	for(int k = 0; k < 4; ++k) {
 		const float a = irr::core::PI / 4 + k * irr::core::PI / 2;
-		Icono(tDisco, cx + std::cos(a) * tam * 0.47f, cy + std::sin(a) * tam * 0.47f, tam * 0.16f, aro);
+		Icono(tDisco, cx + std::cos(a) * tam * 0.47f, cy + std::sin(a) * tam * 0.47f, tam * 0.15f, aro);
 	}
 	if(cara)
 		return;
@@ -1220,7 +1179,7 @@ void RelojTurno(float cx, float cy, float tam) {
 	const bool mio = p == 0;
 	SColor col = mio ? SColor(255, 255, 200, 60) : SColor(255, 235, 70, 55);
 	if(frac < 0.25f) {
-		const float k = 0.5f + 0.5f * std::sin(reloj / 1000.f * irr::core::PI * 4);
+		const float k = 0.5f + 0.5f * std::sin(TiempoSegundos() * irr::core::PI * 4.f);
 		col = SColor(255, 255, (irr::u32)(70 + 60 * k), 40);
 	}
 	// riel oscuro con filo dorado
@@ -1282,7 +1241,7 @@ void DibujarEspera(float cx, float y, float tam) {
 		}
 	}
 	if(fMini) {
-		const std::wstring txt = L"ESPERANDO";
+		const std::wstring txt = Tr(L"WAITING", L"ESPERANDO");
 		const int w = AnchoTexto(fMini, txt);
 		const float puntos = std::fmod(esperando_t / 400.f, 4.f);
 		std::wstring con = txt + std::wstring((size_t)puntos, L'.');
@@ -1291,21 +1250,23 @@ void DibujarEspera(float cx, float y, float tam) {
 	}
 }
 
-// numero de turno arriba al centro: hexagono con el color de quien juega
+// numero de turno arriba al centro: hexagono obsidian con borde metalico y pulso segun quien juega
 void DibujarTurno(bool turno_mio, float latido) {
 	const auto& d = mainGame->dInfo;
 	const irr::core::recti r = mainGame->Resize(472, 14, 552, 60);
 	const float cx = (r.UpperLeftCorner.X + r.LowerRightCorner.X) / 2.f, cy = (r.UpperLeftCorner.Y + r.LowerRightCorner.Y) / 2.f;
-	const float tam = (float)r.getHeight() * 1.05f;
-	const SColor col = turno_mio ? SColor(255, 255, 190, 40) : SColor(255, 225, 45, 40);
-	Brillo({ cx, cy }, tam * 2.2f, escala(col, 0.25f + 0.15f * latido));
-	Icono(tHex, cx, cy, tam * 1.08f, SColor(255, 20, 16, 24));
-	Icono(tHex, cx, cy, tam * 0.9f, Oscuro(col, 0.5f));
-	Icono(tHexAro, cx, cy, tam * 1.08f, SColor(255, 205, 175, 90));
-	const std::wstring t = L"TURNO";
+	const float tam = (float)r.getHeight() * 1.06f;
+	const SColor col = turno_mio ? SColor(255, 255, 194, 52) : SColor(255, 232, 56, 50);
+	const SColor aro = turno_mio ? SColor(255, 242, 204, 104) : SColor(255, 232, 108, 96);
+	Brillo({ cx, cy }, tam * 2.3f, escala(col, 0.24f + 0.16f * latido));
+	Icono(tHex, cx, cy, tam * 1.10f, SColor(248, 13, 15, 24));
+	Icono(tHex, cx, cy, tam * 0.92f, Oscuro(col, 0.44f));
+	Icono(tHexAro, cx, cy, tam * 1.10f, aro);
+	const std::wstring t = Tr(L"TURN", L"TURNO");
 	const std::wstring n = std::to_wstring(d.turn);
 	const int wt = AnchoTexto(fMini, t), wn = AnchoTexto(fNom, n);
-	Texto(fMini, t, irr::core::recti((int)(cx - wt / 2.f), (int)(cy - tam * 0.36f), (int)(cx + wt / 2.f + 2), (int)(cy - tam * 0.02f)), SColor(255, 235, 225, 190));
+	Texto(fMini, t, irr::core::recti((int)(cx - wt / 2.f), (int)(cy - tam * 0.36f), (int)(cx + wt / 2.f + 2), (int)(cy - tam * 0.02f)),
+		  turno_mio ? SColor(255, 248, 232, 186) : SColor(255, 248, 206, 200));
 	Texto(fNom, n, irr::core::recti((int)(cx - wn / 2.f), (int)(cy - tam * 0.06f), (int)(cx + wn / 2.f + 2), (int)(cy + tam * 0.4f)), SColor(255, 255, 255, 255));
 	RelojTurno(cx, cy, tam);
 	DibujarEspera(cx, cy + tam * 0.85f, tam);
@@ -1321,9 +1282,14 @@ bool DrawLP() {
 	FuentesHUD();
 	auto& d = mainGame->dInfo;
 	const float dt = (float)std::min<uint32_t>(mainGame->delta_time, 50);
+	const float seg = TiempoSegundos();
 	const bool turno_mio = (d.turn % 2 && d.isFirst) || (!(d.turn % 2) && !d.isFirst);
-	const float latido = 0.5f + 0.5f * std::sin(reloj / 1000.f * irr::core::PI * 1.2f);
-	const auto pantalla = mainGame->driver->getScreenSize();
+	const float latido = 0.5f + 0.5f * std::sin(seg * irr::core::PI * 1.25f);
+	const float pulsoCrit = 0.5f + 0.5f * std::sin(seg * irr::core::PI * 3.8f);
+	const auto raton = mainGame->device->getCursorControl()->getPosition();
+	const bool bloqueaHover = IsSettingsOpen() || IsFileSaveOpen() || InspeccionActiva() ||
+							  LogAbierto() || AjustesAbierto() || MusicaAbierta() || HayModalSobrePanelDuelo();
+
 	// numero de dano/curacion: arranca cuando EDOPro empieza a contar
 	if(mainGame->lpframe > 0 && lpframe_antes <= 0 && !mainGame->lpcstring.empty() && mainGame->lpplayer >= 0 && mainGame->lpplayer < 2) {
 		auto& v = vida[mainGame->lpplayer];
@@ -1332,6 +1298,7 @@ bool DrawLP() {
 		v.flota_dano = mainGame->lpcstring[0] == L'-';
 	}
 	lpframe_antes = mainGame->lpframe;
+
 	// presentacion de las vidas al empezar: primero las tuyas, luego las del rival
 	static float intro = -1;
 	if(!lp_en_duelo) {
@@ -1350,103 +1317,414 @@ bool DrawLP() {
 		if(intro > 2600)
 			intro = -1;
 	}
+
 	for(int p = 0; p < 2; ++p) {
 		auto& v = vida[p];
 		const int lp = std::max(0, d.lp[p]);
+		if(!v.max_init && lp > 0) {
+			v.max_lp = lp;
+			v.max_init = true;
+		}
+		if(lp > v.max_lp)
+			v.max_lp = lp;
+
 		if(intro >= 0) {
 			const float k = clamp01((intro - (p == 0 ? 250.f : 1450.f)) / 900.f);
 			v.mostrado = lp * easeOutCubic(k);
+			v.estela = v.mostrado;
+			v.estela_espera = 0.f;
 			v.ultimo = lp;
-			v.cura = k > 0 && k < 1 ? 0.6f : 0.f;
+			v.cura = (k > 0.f && k < 1.f) ? 0.55f : 0.f;
 		}
 		if(v.ultimo < 0)
 			v.ultimo = lp;
-		// el numero baja/sube contando, como en Master Duel
-		if(v.mostrado < 0)
+		if(v.mostrado < 0.f)
 			v.mostrado = (float)lp;
+		if(v.estela < 0.f)
+			v.estela = v.mostrado;
+
+		// el numero baja/sube contando suavemente
 		{
-			const float dif = lp - v.mostrado;
-			const float paso = dif * std::min(1.f, dt / 260.f);
-			v.mostrado += std::fabs(paso) < 1 ? (std::fabs(dif) < 1 ? dif : (dif > 0 ? 1.f : -1.f)) : paso;
+			const float dif = (float)lp - v.mostrado;
+			const float paso = dif * std::min(1.f, dt / 240.f);
+			v.mostrado += std::fabs(paso) < 1.f ? (std::fabs(dif) < 1.f ? dif : (dif > 0.f ? 1.f : -1.f)) : paso;
 		}
-		if(lp < v.ultimo)
-			v.golpe = 1;
-		else if(lp > v.ultimo)
-			v.cura = 1;
+		if(lp < v.ultimo) {
+			v.golpe = 1.f;
+			v.estela = std::max(v.estela, (float)v.ultimo);
+			v.estela_espera = 320.f;
+		} else if(lp > v.ultimo) {
+			v.cura = 1.f;
+		}
 		v.ultimo = lp;
 		v.golpe = std::max(0.f, v.golpe - dt / 650.f);
 		v.cura = std::max(0.f, v.cura - dt / 900.f);
 
+		// estela retardada de dano en la barra de salud
+		if(v.estela > v.mostrado) {
+			if(v.estela_espera > 0.f)
+				v.estela_espera = std::max(0.f, v.estela_espera - dt);
+			else {
+				v.estela += (v.mostrado - v.estela) * (1.f - std::exp(-dt / 180.f));
+				if(v.estela - v.mostrado < 2.f)
+					v.estela = v.mostrado;
+			}
+		} else {
+			v.estela = v.mostrado;
+			v.estela_espera = 0.f;
+		}
+
 		const bool rival = p == 1;
-		const SColor col = rival ? SColor(255, 225, 45, 40) : SColor(255, 255, 190, 40);
+		const bool es_turno = (p == 0) == turno_mio;
+		const SColor col = rival ? SColor(255, 232, 58, 52) : SColor(255, 255, 198, 54);
 		const auto& nombres = (p == 0) == (bool)d.isTeam1 ? d.selfnames : d.opponames;
 		const size_t actual = std::min<size_t>(d.current_player[p], nombres.empty() ? 0 : nombres.size() - 1);
 		const std::wstring nombre = nombres.empty() ? L"" : nombres[actual];
-		// placa: tu abajo a la izquierda del campo, el rival arriba a la derecha (como Master Duel)
-		irr::core::recti r = rival ? mainGame->Resize(812, 4, 1020, 50) : mainGame->Resize(4, 4, 212, 50);
-		const float temblor = v.golpe * v.golpe * mainGame->Resize(0, 0, 6, 0).getWidth();
-		r += irr::core::vector2di((irr::s32)(std::sin(reloj * 0.12f) * temblor), (irr::s32)(std::cos(reloj * 0.19f) * temblor * 0.6f));
+
+		// Placa superior izquierda (tu) / superior derecha (rival), ligeramente mas estilizada para alojar la barra de LP
+		irr::core::recti rBase = rival ? mainGame->Resize(796, 5, 1018, 57) : mainGame->Resize(6, 5, 228, 57);
+		v.rect = rBase;
+		const bool encima = !bloqueaHover && rBase.isPointInside(raton);
+		v.hover += ((encima ? 1.f : 0.f) - v.hover) * (1.f - std::exp(-dt / 85.f));
+
+		irr::core::recti r = rBase;
+		const float temblor = v.golpe * v.golpe * (float)mainGame->Resize(0, 0, 6, 0).getWidth();
+		r += irr::core::vector2di((irr::s32)(std::sin(seg * 95.f) * temblor), (irr::s32)(std::cos(seg * 138.f) * temblor * 0.55f));
 		const float x0 = (float)r.UpperLeftCorner.X, y0 = (float)r.UpperLeftCorner.Y;
 		const float x1 = (float)r.LowerRightCorner.X, y1 = (float)r.LowerRightCorner.Y;
-		const float h = y1 - y0, emb = h * 1.02f;
-		// el emblema va del lado de afuera; la placa se desvanece hacia adentro
-		const float ex = rival ? x1 - emb / 2 : x0 + emb / 2;
-		const float px0 = rival ? x0 : x0 + emb * 0.55f, px1 = rival ? x1 - emb * 0.55f : x1;
-		const float yn = y0 + h * 0.36f; // fin de la franja del nombre
-		const SColor fondo(215, 8, 10, 16), nada(0, 8, 10, 16);
-		if(rival) RectH(px0, y0, px1, y1, nada, fondo);
-		else RectH(px0, y0, px1, y1, fondo, nada);
-		// franja del nombre un poco mas clara
-		if(rival) RectH(px0, y0, px1, yn, SColor(0, 30, 30, 36), SColor(200, 30, 30, 36));
-		else RectH(px0, y0, px1, yn, SColor(200, 30, 30, 36), SColor(0, 30, 30, 36));
-		// linea de color arriba (mas viva en tu turno)
-		const bool es_turno = (p == 0) == turno_mio;
-		const SColor lc = escala(col, es_turno ? 0.75f + 0.25f * latido : 0.55f);
-		const float g = std::max(2.f, h * 0.05f);
-		if(rival) RectH(px0, y0, px1, y0 + g, SColor(0, lc.getRed(), lc.getGreen(), lc.getBlue()), lc);
-		else RectH(px0, y0, px1, y0 + g, lc, SColor(0, lc.getRed(), lc.getGreen(), lc.getBlue()));
+		const float h = y1 - y0;
+		const float emb = h * 1.02f;
+		const float ex = rival ? (x1 - emb * 0.5f) : (x0 + emb * 0.5f);
+		const float px0 = rival ? x0 : (x0 + emb * 0.46f);
+		const float px1 = rival ? (x1 - emb * 0.46f) : x1;
+
+		const float frac = clamp01(v.mostrado / (float)std::max(1, v.max_lp));
+		const float estelaFrac = clamp01(v.estela / (float)std::max(1, v.max_lp));
+		const bool crit = (lp > 0 && frac <= 0.25f);
+		const float critAmp = crit ? pulsoCrit : 0.f;
+
+		// 1) Placa obsidian redondeada (PillSDF: ultra nitida y compatible con el Bloom del duelo)
+		const float rad = std::max(8.f, h * 0.21f);
+		const SColor bgTop = MezclarColorLP(SColor(226, 16, 20, 32), SColor(236, 24, 30, 48), v.hover * 0.65f + (es_turno ? 0.15f : 0.f));
+		const SColor bgBot = SColor(242, 8, 10, 18);
+		SColor rim = MezclarColorLP(SColor(112, 102, 118, 156), escala(col, 0.85f), v.hover * 0.55f);
 		if(es_turno)
-			RectV(px0, y0 - g * 2, px1, y0 + g * 3, SColor(0, 0, 0, 0), escala(col, 0.25f * latido), true);
-		// nombre
-		const float pad = h * 0.22f;
-		// zona de texto: sin meterse debajo del emblema
-		const float tx0 = rival ? px0 + pad : x0 + emb + pad * 0.6f;
-		const float tx1 = rival ? x1 - emb - pad * 0.6f : px1 - pad;
+			rim = MezclarColorLP(rim, col, 0.45f + 0.35f * latido);
+		if(crit)
+			rim = MezclarColorLP(rim, SColor(255, 255, 62, 54), 0.35f + 0.45f * critAmp);
+		if(!PillSDF(px0, y0, px1, y1, bgTop, bgBot, rim, rad, 1.15f, es_turno ? 0.52f : 0.32f, 1.f)) {
+			RectV(px0, y0, px1, y1, bgTop, bgBot);
+			Contorno(px0, y0, px1 - 1.f, y1 - 1.f, 1.f, rim);
+		}
+
+		// Franja superior del nombre + filete luminoso de turno activo
+		const float g = std::max(2.f, h * 0.05f);
+		const float yn = y0 + h * 0.35f;
+		const SColor franjaA(140, 28, 34, 52), franja0(0, 28, 34, 52);
+		if(rival) RectH(px0 + rad * 0.35f, y0 + 1.f, px1 - 2.f, yn, franja0, franjaA);
+		else RectH(px0 + 2.f, y0 + 1.f, px1 - rad * 0.35f, yn, franjaA, franja0);
+
+		const SColor lc = escala(col, es_turno ? (0.78f + 0.22f * latido) : (0.34f + 0.25f * v.hover));
+		if(rival) RectH(px0 + rad * 0.5f, y0, px1 - rad * 0.25f, y0 + g, SColor(0, lc.getRed(), lc.getGreen(), lc.getBlue()), lc);
+		else RectH(px0 + rad * 0.25f, y0, px1 - rad * 0.5f, y0 + g, lc, SColor(0, lc.getRed(), lc.getGreen(), lc.getBlue()));
+		if(es_turno)
+			RectV(px0 + rad * 0.3f, y0 - g * 1.4f, px1 - rad * 0.3f, y0 + g * 2.6f, SColor(0, 0, 0, 0), escala(col, 0.22f * latido), true);
+
+		// Zona segura de contenido (sin meterse debajo del medallon)
+		const float padOut = h * 0.14f;
+		const float padIn = h * 0.20f;
+		const float tx0 = rival ? (px0 + padIn) : (x0 + emb + padOut);
+		const float tx1 = rival ? (x1 - emb - padOut) : (px1 - padIn);
+
+		// Micro-badge de efectos activos persistentes (Maxx "C", restricciones de invocacion, etc.)
+		const size_t nHints = mainGame->dField.player_desc_hints[p].size();
+		float nameX0 = tx0, nameX1 = tx1;
+		if(nHints > 0 && fMini) {
+			const std::wstring fxTxt = L"FX " + std::to_wstring(nHints);
+			const float fxW = std::max(h * 0.62f, (float)AnchoTexto(fMini, fxTxt) + h * 0.24f);
+			const float fxH = std::max(12.f, (yn - y0 - g) * 0.86f);
+			const float fxY0 = y0 + g + ((yn - y0 - g) - fxH) * 0.5f;
+			const float fxY1 = fxY0 + fxH;
+			const float fxX0 = rival ? tx0 : (tx1 - fxW);
+			const float fxX1 = fxX0 + fxW;
+			const SColor fxTop(220, 22, 76, 108), fxBot(230, 14, 48, 74), fxRim(220, 96, 218, 255);
+			if(!PillSDF(fxX0, fxY0, fxX1, fxY1, fxTop, fxBot, fxRim, fxH * 0.5f, 1.f, 0.45f, 1.f))
+				RectV(fxX0, fxY0, fxX1, fxY1, fxTop, fxBot);
+			Texto(fMini, fxTxt, irr::core::recti((int)fxX0, (int)fxY0, (int)fxX1, (int)fxY1), SColor(255, 200, 245, 255), true);
+			if(rival) nameX0 = fxX1 + h * 0.10f;
+			else nameX1 = fxX0 - h * 0.10f;
+		}
+
+		// Nombre recortado con limpieza dentro de la placa
 		const int wn = AnchoTexto(fNom, nombre);
-		irr::core::recti rn = rival ? irr::core::recti((int)(tx1 - wn), (int)(y0 + g), (int)tx1, (int)yn)
-									: irr::core::recti((int)tx0, (int)(y0 + g), (int)tx1, (int)yn);
-		Texto(fNom, nombre, rn, SColor(255, 255, 255, 255));
-		// LP grande
+		const irr::core::recti rnClip((int)nameX0, (int)(y0 + g * 0.5f), (int)std::max(nameX0 + 1.f, nameX1), (int)(yn + 1.f));
+		const int availW = std::max(1, rnClip.getWidth());
+		const irr::core::recti rn = rival
+			? irr::core::recti((wn <= availW) ? (rnClip.LowerRightCorner.X - wn) : rnClip.UpperLeftCorner.X, rnClip.UpperLeftCorner.Y, rnClip.LowerRightCorner.X, rnClip.LowerRightCorner.Y)
+			: rnClip;
+		Texto(fNom, nombre, rn, SColor(255, 244, 246, 252), false, &rnClip);
+
+		// 2) Barra de salud LP redondeada con estela retardada de dano
+		const float barH = std::max(5.f, h * 0.115f);
+		const float barPadBot = std::max(4.f, h * 0.095f);
+		const float barY1 = y1 - barPadBot;
+		const float barY0 = barY1 - barH;
+		const float barW = std::max(24.f, tx1 - tx0);
+		const float barRad = barH * 0.5f;
+
+		const SColor trTop(236, 6, 8, 14), trBot(236, 12, 15, 24), trRim(88, 92, 108, 144);
+		if(!PillSDF(tx0, barY0, tx1, barY1, trTop, trBot, trRim, barRad, 0.9f, 0.10f, 1.f))
+			RectV(tx0, barY0, tx1, barY1, trTop, trBot);
+
+		// Estela retardada (se muestra detras del relleno principal al perder LP)
+		if(estelaFrac > frac + 0.002f) {
+			const float ew = std::max(barH, barW * estelaFrac);
+			const float ex0 = rival ? (tx1 - ew) : tx0;
+			const float ex1 = rival ? tx1 : (tx0 + ew);
+			const SColor esTop(240, 255, 232, 168), esBot(240, 242, 146, 52);
+			if(!PillSDF(ex0, barY0, ex1, barY1, esTop, esBot, SColor(180, 255, 244, 210), barRad, 0.7f, 0.45f, 1.f))
+				RectV(ex0, barY0, ex1, barY1, esTop, esBot);
+		}
+
+		// Relleno principal de vida con color semantico dinamico
+		if(frac > 0.002f) {
+			const float fw = std::max(barH, barW * frac);
+			const float fx0 = rival ? (tx1 - fw) : tx0;
+			const float fx1 = rival ? tx1 : (tx0 + fw);
+
+			SColor fTop = rival ? SColor(255, 248, 92, 78) : SColor(255, 255, 220, 104);
+			SColor fBot = rival ? SColor(255, 192, 34, 42) : SColor(255, 218, 146, 28);
+			if(frac <= 0.50f && frac > 0.25f) {
+				const float tw = 1.f - (frac - 0.25f) / 0.25f;
+				fTop = MezclarColorLP(fTop, SColor(255, 255, 166, 62), tw * 0.75f);
+				fBot = MezclarColorLP(fBot, SColor(255, 224, 92, 24), tw * 0.75f);
+			} else if(crit) {
+				fTop = MezclarColorLP(SColor(255, 255, 64, 56), SColor(255, 255, 138, 92), critAmp);
+				fBot = MezclarColorLP(SColor(255, 188, 22, 28), SColor(255, 232, 54, 46), critAmp);
+			}
+			if(v.cura > 0.02f) {
+				fTop = MezclarColorLP(fTop, SColor(255, 128, 255, 192), v.cura * 0.78f);
+				fBot = MezclarColorLP(fBot, SColor(255, 42, 206, 132), v.cura * 0.78f);
+			}
+			const SColor fRim = MezclarColorLP(fTop, SColor(255, 255, 250, 230), 0.45f);
+			if(!PillSDF(fx0, barY0, fx1, barY1, fTop, fBot, fRim, barRad, 0.8f, 0.62f, 1.f))
+				RectV(fx0, barY0, fx1, barY1, fTop, fBot);
+
+			// Destello sutil en la punta activa de la barra
+			const float tipX = rival ? fx0 : fx1;
+			Brillo({ tipX, (barY0 + barY1) * 0.5f }, barH * 2.6f, escala(fRim, 0.42f + 0.35f * std::max(v.golpe, v.cura)));
+		}
+
+		// 3) Numero de LP grande entre la franja del nombre y la barra
 		const std::wstring num = std::to_wstring((int)std::lround(v.mostrado));
 		const int wl = AnchoTexto(fLP, num), wlp = AnchoTexto(fNom, L"LP");
-		const SColor cnum = v.golpe > 0.02f ? SColor(255, 255, (irr::u32)(255 - 170 * v.golpe), (irr::u32)(255 - 200 * v.golpe))
-											: (v.cura > 0.02f ? SColor(255, (irr::u32)(255 - 120 * v.cura), 255, (irr::u32)(255 - 120 * v.cura)) : SColor(255, 255, 255, 255));
-		const int yl0 = (int)yn, yl1 = (int)y1;
-		const int xl = rival ? (int)(tx1 - wl) : (int)(tx0 + wlp + h * 0.15f);
-		Texto(fNom, L"LP", irr::core::recti(xl - wlp - (int)(h * 0.15f), yl0 + (int)(h * 0.12f), xl, yl1), SColor(255, 230, 230, 235));
+		SColor cnum(255, 255, 255, 255);
+		if(v.golpe > 0.02f)
+			cnum = SColor(255, 255, (irr::u32)(255 - 175 * v.golpe), (irr::u32)(255 - 205 * v.golpe));
+		else if(v.cura > 0.02f)
+			cnum = SColor(255, (irr::u32)(255 - 130 * v.cura), 255, (irr::u32)(255 - 125 * v.cura));
+		else if(crit)
+			cnum = MezclarColorLP(SColor(255, 255, 224, 214), SColor(255, 255, 136, 118), critAmp);
+
+		const int yl0 = (int)(yn - h * 0.02f);
+		const int yl1 = (int)(barY0 - 1.f);
+		const int xl = rival ? (int)(tx1 - wl) : (int)(tx0 + wlp + h * 0.13f);
+		Texto(fNom, L"LP", irr::core::recti(xl - wlp - (int)(h * 0.13f), yl0 + (int)(h * 0.10f), xl, yl1), SColor(210, 198, 206, 224));
 		Texto(fLP, num, irr::core::recti(xl, yl0 - (int)(h * 0.04f), xl + wl + 4, yl1), cnum);
-		if(v.golpe > 0)
-			RectH(px0, y0, px1, y1, escala(SColor(255, 255, 30, 20), rival ? 0.f : v.golpe * 0.5f), escala(SColor(255, 255, 30, 20), rival ? v.golpe * 0.5f : 0.f));
-		Emblema(ex, (y0 + y1) / 2, emb, rival, nombre, col);
-		if(v.flota >= 0) {
+
+		// Destello suave dentro de la placa redondeada al recibir dano o curarse
+		if(v.golpe > 0.02f) {
+			const SColor fDmg = escala(SColor(255, 255, 42, 34), v.golpe * 0.34f);
+			PillSDF(px0, y0, px1, y1, fDmg, escala(fDmg, 0.55f), escala(SColor(255, 255, 120, 96), v.golpe * 0.75f), rad, 1.4f, 0.25f, 1.f);
+		} else if(v.cura > 0.02f) {
+			const SColor fHeal = escala(SColor(255, 68, 245, 152), v.cura * 0.24f);
+			PillSDF(px0, y0, px1, y1, fHeal, escala(fHeal, 0.5f), escala(SColor(255, 132, 255, 196), v.cura * 0.68f), rad, 1.3f, 0.25f, 1.f);
+		}
+
+		// 4) Medallon exterior con halo de turno y pulso critico
+		Emblema(ex, (y0 + y1) * 0.5f, emb, rival, nombre, col, es_turno ? (0.55f + 0.45f * latido) : 0.f, v.hover, critAmp);
+
+		// 5) Numero flotante de dano/curacion con capsula de contraste
+		if(v.flota >= 0.f) {
 			v.flota += dt;
-			const float k = v.flota / 1400.f;
-			if(k >= 1) {
-				v.flota = -1;
+			const float k = v.flota / 1450.f;
+			if(k >= 1.f) {
+				v.flota = -1.f;
 			} else {
-				const float al = k < 0.1f ? k / 0.1f : (k > 0.7f ? (1 - k) / 0.3f : 1.f);
-				const float sube = easeOutCubic(std::min(1.f, k * 2.f)) * h * 0.7f;
+				const float al = k < 0.10f ? (k / 0.10f) : (k > 0.72f ? (1.f - k) / 0.28f : 1.f);
+				const float sube = easeOutCubic(std::min(1.f, k * 2.1f)) * h * 0.62f;
 				const int wf = AnchoTexto(fLP, v.flota_txt);
-				const int fx = rival ? (int)(x1 - emb - h * 0.2f - wf) : (int)(x0 + emb + h * 0.2f);
-				const int fy = (int)(y1 + h * 0.15f + sube);
-				const SColor cf = v.flota_dano ? SColor((irr::u32)(255 * al), 255, 70, 50) : SColor((irr::u32)(255 * al), 80, 255, 120);
-				Texto(fLP, v.flota_txt, irr::core::recti(fx, fy, fx + wf + 4, fy + (int)h), cf);
+				const float fh = h * 0.62f;
+				const float fx = rival ? (x1 - emb - h * 0.16f - wf) : (x0 + emb + h * 0.16f);
+				const float fy = y1 + h * 0.16f + sube;
+				const float padF = h * 0.16f;
+				const SColor pillRim = v.flota_dano ? SColor(200, 255, 92, 74) : SColor(200, 92, 248, 162);
+				PillSDF(fx - padF, fy - 2.f, fx + wf + padF, fy + fh + 2.f,
+						SColor(188, 12, 14, 22), SColor(210, 8, 10, 16), pillRim, fh * 0.42f, 1.f, 0.22f, al);
+				const SColor cf = v.flota_dano ? SColor((irr::u32)(255 * al), 255, 92, 72) : SColor((irr::u32)(255 * al), 96, 255, 148);
+				Texto(fLP, v.flota_txt, irr::core::recti((int)fx, (int)fy, (int)(fx + wf + 4), (int)(fy + fh)), cf);
 			}
 		}
 	}
-	(void)pantalla;
 	DibujarTurno(turno_mio, latido);
 	return true;
+}
+
+// Tooltip Glassmorphism al pasar el raton sobre las placas reales de LP (nombre completo, LP, tiempo y efectos activos)
+void DibujarTooltipLP() {
+	auto g = mainGame;
+	if(!g || !g->dInfo.isInDuel || !lp_en_duelo)
+		return;
+	if(IsSettingsOpen() || IsFileSaveOpen() || InspeccionActiva() ||
+	   LogAbierto() || AjustesAbierto() || MusicaAbierta() || HayModalSobrePanelDuelo())
+		return;
+
+	int activo = -1;
+	float mejorA = 0.03f;
+	for(int p = 0; p < 2; ++p) {
+		if(vida[p].hover > mejorA) {
+			mejorA = vida[p].hover;
+			activo = p;
+		}
+	}
+	if(activo < 0)
+		return;
+
+	FuentesHUD();
+	FuentesPanel();
+	auto* fTitle = fNom ? fNom : fPan;
+	auto* fBody = fMini ? fMini : fTexto;
+	if(!fTitle || !fBody)
+		return;
+
+	const auto& d = g->dInfo;
+	const bool rival = activo == 1;
+	const auto& v = vida[activo];
+	const auto& nombres = (activo == 0) == (bool)d.isTeam1 ? d.selfnames : d.opponames;
+	const size_t idxAct = std::min<size_t>(d.current_player[activo], nombres.empty() ? 0 : nombres.size() - 1);
+	const std::wstring nombre = nombres.empty() ? Tr(L"Player", L"Jugador") : nombres[idxAct];
+
+	const bool espectador = d.isReplay || d.player_type >= 7;
+	const std::wstring rol = espectador
+		? (rival ? Tr(L"P2", L"J2") : Tr(L"P1", L"J1"))
+		: (rival ? Tr(L"OPPONENT", L"RIVAL") : Tr(L"YOU", L"TÚ"));
+
+	const int lp = std::max(0, d.lp[activo]);
+	const int maxLp = std::max(1, v.max_lp);
+	const int pct = std::clamp((int)std::lround((float)lp * 100.f / (float)maxLp), 0, 100);
+	std::wstring sub = FormatearLP(lp) + L" / " + FormatearLP(maxLp) + L" LP  (" + std::to_wstring(pct) + L"%)";
+	if(!d.isReplay && !d.isSingleMode && d.player_type < 7 && d.time_limit > 0)
+		sub += L"   ·   " + std::to_wstring(d.time_left[activo]) + L"s";
+
+	// Equipo en modo Tag/Relay si hay mas de un jugador en el bando
+	std::wstring equipo;
+	if(nombres.size() > 1) {
+		equipo = Tr(L"Team: ", L"Equipo: ");
+		for(size_t i = 0; i < nombres.size(); ++i) {
+			if(i > 0) equipo += L", ";
+			equipo += nombres[i];
+		}
+	}
+
+	const auto scr = g->driver->getScreenSize();
+	const float s = std::max(0.75f, (float)scr.Height / 640.f);
+	const float padX = 12.f * s;
+	const float padY = 10.f * s;
+	const float maxBoxW = std::min(340.f * s, (float)scr.Width * 0.34f);
+
+	const float chipW = (float)AnchoTexto(fBody, rol) + 14.f * s;
+	const float chipH = 17.f * s;
+	const float titleW = chipW + 8.f * s + (float)AnchoTexto(fTitle, nombre);
+	const float subW = (float)AnchoTexto(fBody, sub);
+
+	// Envolver efectos activos persistentes (si existen)
+	std::vector<std::wstring> hintLines;
+	const float wrapW = maxBoxW - padX * 2.f - 10.f * s;
+	for(const auto& hint : g->dField.player_desc_hints[activo]) {
+		const auto desc = gDataManager->GetDesc(hint.first, d.compat_mode);
+		if(desc.empty())
+			continue;
+		const auto wrapped = Envolver(fBody, std::wstring(L"• ") + std::wstring(desc.data(), desc.size()), (int)wrapW);
+		for(const auto& line : wrapped)
+			hintLines.push_back(line);
+	}
+	std::vector<std::wstring> teamLines;
+	if(!equipo.empty())
+		teamLines = Envolver(fBody, equipo, (int)(maxBoxW - padX * 2.f));
+
+	float contentW = std::max(titleW, subW);
+	for(const auto& l : teamLines)
+		contentW = std::max(contentW, (float)AnchoTexto(fBody, l));
+	for(const auto& l : hintLines)
+		contentW = std::max(contentW, (float)AnchoTexto(fBody, l));
+	const float boxW = std::clamp(contentW + padX * 2.f, 190.f * s, maxBoxW);
+
+	const float titleH = std::max(chipH, 20.f * s);
+	const float lineH = 16.f * s;
+	float boxH = padY * 2.f + titleH + 5.f * s + lineH;
+	if(!teamLines.empty())
+		boxH += 4.f * s + (float)teamLines.size() * lineH;
+	if(!hintLines.empty())
+		boxH += 10.f * s + lineH + 2.f * s + (float)hintLines.size() * lineH;
+
+	float bx0 = rival ? ((float)v.rect.LowerRightCorner.X - boxW) : (float)v.rect.UpperLeftCorner.X;
+	float by0 = (float)v.rect.LowerRightCorner.Y + 7.f * s;
+	bx0 = std::clamp(bx0, 8.f * s, std::max(8.f * s, (float)scr.Width - boxW - 8.f * s));
+	by0 = std::clamp(by0, 8.f * s, std::max(8.f * s, (float)scr.Height - boxH - 8.f * s));
+	const float bx1 = bx0 + boxW, by1 = by0 + boxH;
+
+	const float a = easeOutCubic(clamp01(mejorA));
+	const SColor accent = rival ? SColor(255, 236, 78, 68) : SColor(255, 250, 204, 72);
+	const SColor rim = MezclarColorLP(SColor(150, 124, 140, 184), accent, 0.55f);
+	if(!PanelVidrio(bx0, by0, bx1, by1, SColor(224, 15, 19, 32), SColor(240, 9, 12, 22), rim, 10.f, a, 0.65f)) {
+		RectV(bx0, by0, bx1, by1, escala(SColor(235, 14, 18, 30), a), escala(SColor(245, 9, 12, 20), a));
+		Contorno(bx0, by0, bx1 - 1.f, by1 - 1.f, 1.f, escala(rim, a));
+	}
+
+	float curY = by0 + padY;
+	// Fila 1: Chip de rol + nombre completo
+	const SColor cTop = rival ? SColor(220, 132, 34, 38) : SColor(220, 134, 98, 28);
+	const SColor cBot = rival ? SColor(232, 86, 20, 24) : SColor(232, 88, 62, 16);
+	const float chipY0 = curY + (titleH - chipH) * 0.5f;
+	if(!PillSDF(bx0 + padX, chipY0, bx0 + padX + chipW, chipY0 + chipH, cTop, cBot, accent, chipH * 0.48f, 1.f, 0.4f, a))
+		RectV(bx0 + padX, chipY0, bx0 + padX + chipW, chipY0 + chipH, escala(cTop, a), escala(cBot, a));
+	Texto(fBody, rol, irr::core::recti((int)(bx0 + padX), (int)chipY0, (int)(bx0 + padX + chipW), (int)(chipY0 + chipH)),
+		  escala(SColor(255, 255, 246, 224), a), true);
+
+	const irr::core::recti rName((int)(bx0 + padX + chipW + 8.f * s), (int)curY, (int)(bx1 - padX), (int)(curY + titleH));
+	Texto(fTitle, nombre, rName, escala(SColor(255, 248, 250, 255), a), false, &rName);
+	curY += titleH + 5.f * s;
+
+	// Fila 2: LP exacto + porcentaje + reloj
+	Texto(fBody, sub, irr::core::recti((int)(bx0 + padX), (int)curY, (int)(bx1 - padX), (int)(curY + lineH)),
+		  escala(SColor(238, 214, 222, 240), a));
+	curY += lineH;
+
+	// Fila opcional: equipo en Tag/Relay
+	if(!teamLines.empty()) {
+		curY += 4.f * s;
+		for(const auto& l : teamLines) {
+			Texto(fBody, l, irr::core::recti((int)(bx0 + padX), (int)curY, (int)(bx1 - padX), (int)(curY + lineH)),
+				  escala(SColor(215, 178, 190, 216), a));
+			curY += lineH;
+		}
+	}
+
+	// Seccion opcional: efectos persistentes activos en el jugador
+	if(!hintLines.empty()) {
+		curY += 5.f * s;
+		Linea(bx0 + padX, curY, bx1 - padX, curY, 1.f, escala(SColor(90, 128, 152, 198), a));
+		curY += 5.f * s;
+		Texto(fBody, Tr(L"Active effects", L"Efectos activos"),
+			  irr::core::recti((int)(bx0 + padX), (int)curY, (int)(bx1 - padX), (int)(curY + lineH)),
+			  escala(SColor(255, 118, 224, 255), a));
+		curY += lineH + 2.f * s;
+		for(const auto& l : hintLines) {
+			Texto(fBody, l, irr::core::recti((int)(bx0 + padX + 4.f * s), (int)curY, (int)(bx1 - padX), (int)(curY + lineH)),
+				  escala(SColor(242, 232, 238, 248), a));
+			curY += lineH;
+		}
+	}
 }
 
 bool Badge(const wchar_t* texto, size_t largo, int x, int y) {
@@ -1577,7 +1855,6 @@ void DrawAuras() {
 	if(!mainGame->dInfo.isInDuel || mainGame->dInfo.isCatchingUp)
 		return;
 	TexturasHUD();
-	const float seg = reloj / 1000.f;
 	if(_wgetenv(L"FINO_DEPURA")) {
 		static float ult2 = 0;
 		if(reloj - ult2 > 3000) {
@@ -1595,22 +1872,22 @@ void DrawAuras() {
 // ---------------------------------------------------------------------------
 // Panel lateral estilo Master Duel (reemplaza por completo el de EDOPro)
 // ---------------------------------------------------------------------------
+irr::video::ITexture* tEspada = nullptr;
+irr::video::ITexture* tEscudo = nullptr;
+irr::gui::CGUITTFont* fTexto = nullptr;
+
 namespace {
 bool panel_aplicado = false;
 bool vis_img = false, vis_infos = false;
 // tamanos originales del panel de EDOPro (se devuelven al salir del duelo)
 irr::core::recti rect_infos, rect_log, rect_chat, rect_sistema;
-irr::video::ITexture* tEspada = nullptr;
-irr::video::ITexture* tEscudo = nullptr;
-irr::gui::CGUITTFont* fTexto = nullptr;
 float fuentesPanelH = 0;
 
 struct PanelEstado {
 	uint32_t code = 0;
 	float aparecer = 0;      // 0..1 animacion de entrada
 	float scroll = 0, scroll_obj = 0;
-	int ancho_wrap = 0;
-	std::vector<std::wstring> lineas;
+	RichCardTextCache rich_text;
 	irr::core::recti caja;   // ultima caja dibujada (para la rueda)
 	irr::core::recti scroll_track;
 	float scroll_view_h = 0.f;
@@ -1619,6 +1896,7 @@ struct PanelEstado {
 	bool dragging_scroll = false;
 };
 PanelEstado P;
+} // namespace
 
 void TexturasPanel() {
 	if(tEspada)
@@ -1685,6 +1963,7 @@ std::vector<std::wstring> Envolver(irr::gui::CGUITTFont* f, const std::wstring& 
 	return out;
 }
 
+namespace {
 void PrepararControles(bool duelo) {
 	auto g = mainGame;
 	if(duelo) {
@@ -1731,12 +2010,60 @@ void PrepararControles(bool duelo) {
 		(void)vis_infos;
 	}
 }
+} // namespace
 
-// fondo del panel: azul marino con borde fino y esquinas claras
-void IconoAtlas(int celda, float cx, float cy, float tam, SColor c);
-int CeldaRaza(uint64_t raza);
+// Multiidioma compartido por toda la capa Fino/Ultra: Espanol si locale empieza con "es", Ingles como fallback
+bool EsEspanol() {
+	if(!gGameConfig)
+		return false;
+	const auto& loc = gGameConfig->locale;
+	if(loc.size() >= 2) {
+		const unsigned char c0 = (unsigned char)loc[0];
+		const unsigned char c1 = (unsigned char)loc[1];
+		if((c0 == 'e' || c0 == 'E') && (c1 == 's' || c1 == 'S'))
+			return true;
+	}
+	return false;
+}
+
+bool PanelVidrio(float x0, float y0, float x1, float y1, SColor arriba, SColor abajo, SColor borde, float radioBase, float a, float brillo) {
+	if(!mainGame || !mainGame->driver)
+		return false;
+	const float s = (float)mainGame->driver->getScreenSize().Height / 640.f;
+	const bool realBlur = !gGameConfig || gGameConfig->ultra_glass_blur;
+	shaders::GlassStyle gs;
+	gs.tintTop = realBlur ? arriba : SColor(std::min<irr::u32>(244u, arriba.getAlpha() + 56u), arriba.getRed(), arriba.getGreen(), arriba.getBlue());
+	gs.tintBottom = realBlur ? abajo : SColor(std::min<irr::u32>(250u, abajo.getAlpha() + 36u), abajo.getRed(), abajo.getGreen(), abajo.getBlue());
+	gs.borderColor = borde;
+	gs.cornerRadius = radioBase * s;
+	gs.borderWidth = std::max(1.f, 1.15f * s);
+	gs.highlightStrength = realBlur ? brillo : (brillo * 0.55f);
+	gs.blurMix = realBlur ? 1.0f : 0.f;
+	gs.vibrancy = realBlur ? 1.18f : 1.0f;
+	gs.alpha = a;
+	return shaders::DrawGlassPanel(mainGame->driver, x0, y0, x1, y1, gs);
+}
+
+// Rectangulo redondeado SDF por shader sin muestrear backdrop (ideal para botones/chips dentro de paneles de vidrio)
+bool PillSDF(float x0, float y0, float x1, float y1, SColor arriba, SColor abajo, SColor borde, float radioPx, float bordePx, float brillo, float a) {
+	if(!mainGame || !mainGame->driver)
+		return false;
+	shaders::GlassStyle gs;
+	gs.tintTop = arriba;
+	gs.tintBottom = abajo;
+	gs.borderColor = borde;
+	gs.cornerRadius = radioPx;
+	gs.borderWidth = bordePx;
+	gs.highlightStrength = brillo;
+	gs.blurMix = 0.f;
+	gs.vibrancy = 1.f;
+	gs.alpha = a;
+	return shaders::DrawGlassPanel(mainGame->driver, x0, y0, x1, y1, gs);
+}
 
 void FondoPanel(float x0, float y0, float x1, float y1, float a) {
+	if(PanelVidrio(x0, y0, x1, y1, SColor(174, 18, 22, 32), SColor(208, 9, 11, 18), SColor(175, 216, 174, 72), 8.f, a, 0.92f))
+		return;
 	RectV(x0, y0, x1, y1, SColor((irr::u32)(240 * a), 32, 32, 35), SColor((irr::u32)(240 * a), 12, 12, 14));
 	Contorno(x0, y0, x1 - 1, y1 - 1, 1, SColor((irr::u32)(150 * a), 200, 160, 60));
 	const float e = (x1 - x0) * 0.06f, g = 2;
@@ -1746,71 +2073,63 @@ void FondoPanel(float x0, float y0, float x1, float y1, float a) {
 	Linea(x1 - e - g, y1 - g, x1 - g, y1 - g, g, c);
 	Linea(x1 - g, y1 - e, x1 - g, y1 - g, g, c);
 }
-}
 
-// menu de inicio: se dibuja encima de la ventana de EDOPro (los clics siguen yendo a sus botones)
-void DibujarMenuInicio() {
-	auto g = mainGame;
-	auto win = g->wMainMenu;
-	if(!win || !win->isTrulyVisible())
+void PintarPillRect(const irr::core::recti& rect, const std::wstring& label, SColor accent, bool primary, bool active, bool hover) {
+	const float x0 = (float)rect.UpperLeftCorner.X, y0 = (float)rect.UpperLeftCorner.Y;
+	const float x1 = (float)rect.LowerRightCorner.X, y1 = (float)rect.LowerRightCorner.Y;
+	const float h = y1 - y0;
+	if(x1 <= x0 || h <= 0.f)
 		return;
-	for(const auto& f : g->fadingList)
-		if(f.guiFading == win)
-			return;
-	FuentesHUD();
-	static std::unordered_map<irr::gui::IGUIElement*, float> brillo;
-	const float dt = (float)std::min<uint32_t>(g->delta_time, 50);
-	const auto R = win->getAbsolutePosition();
-	const float s = (float)g->driver->getScreenSize().Height / 640.f;
-	const float x0 = (float)R.UpperLeftCorner.X - 14 * s, y0 = (float)R.UpperLeftCorner.Y - 30 * s;
-	const float x1 = (float)R.LowerRightCorner.X + 14 * s, y1 = (float)R.LowerRightCorner.Y + 12 * s;
-	// fondo: vidrio oscuro con borde dorado y titulo
-	Brillo({ (x0 + x1) / 2, (y0 + y1) / 2 }, (x1 - x0) * 1.3f, SColor(255, 30, 70, 150));
-	RectV(x0, y0, x1, y1, SColor(245, 16, 24, 40), SColor(245, 6, 8, 14));
-	RectV(x0, y0, x1, y0 + (y1 - y0) * 0.25f, escala(SColor(255, 140, 190, 255), 0.12f), SColor(255, 0, 0, 0), true);
-	Contorno(x0, y0, x1 - 1, y1 - 1, 2, SColor(255, 200, 160, 70));
-	Contorno(x0 + 4 * s, y0 + 4 * s, x1 - 1 - 4 * s, y1 - 1 - 4 * s, 1, SColor(110, 200, 160, 70));
-	if(fNom) {
-		const irr::core::recti rt((int)x0, (int)(y0 + 8 * s), (int)x1, (int)(y0 + 34 * s));
-		Texto(fNom, L"EDOPRO  FINO", rt, SColor(255, 255, 220, 130), true);
+	const float s = (mainGame && mainGame->driver) ? ((float)mainGame->driver->getScreenSize().Height / 640.f) : 1.f;
+	const float radio = std::min(8.5f * s, h * 0.42f);
+
+	SColor top, bot, brd, txt;
+	float shine = 0.25f;
+	if(primary) {
+		top = hover ? SColor(255, 252, 214, 108) : SColor(242, 236, 188, 74);
+		bot = hover ? SColor(255, 218, 168, 52) : SColor(246, 184, 134, 38);
+		brd = SColor(255, 255, 238, 170);
+		txt = SColor(255, 22, 17, 8);
+		shine = hover ? 0.68f : 0.56f;
+	} else if(active) {
+		top = SColor(224, (irr::u32)(26 + accent.getRed() * 0.34f), (irr::u32)(30 + accent.getGreen() * 0.34f), (irr::u32)(42 + accent.getBlue() * 0.34f));
+		bot = SColor(238, (irr::u32)(15 + accent.getRed() * 0.20f), (irr::u32)(17 + accent.getGreen() * 0.20f), (irr::u32)(26 + accent.getBlue() * 0.20f));
+		brd = SColor(240, accent.getRed(), accent.getGreen(), accent.getBlue());
+		txt = SColor(255, 255, 248, 226);
+		shine = 0.52f;
+	} else if(hover) {
+		top = SColor(208, 38, 46, 68);
+		bot = SColor(224, 24, 30, 46);
+		brd = SColor(220, accent.getRed(), accent.getGreen(), accent.getBlue());
+		txt = SColor(255, 248, 250, 255);
+		shine = 0.42f;
+	} else {
+		top = SColor(156, 20, 25, 40);
+		bot = SColor(180, 13, 17, 29);
+		brd = SColor(88, 136, 154, 188);
+		txt = SColor(232, 218, 226, 242);
+		shine = 0.24f;
 	}
-	const float lx = (x0 + x1) / 2, ly = y0 + 40 * s;
-	Linea(lx - (x1 - x0) * 0.32f, ly, lx + (x1 - x0) * 0.32f, ly, 1, SColor(160, 200, 160, 70));
-	const auto m = g->device->getCursorControl()->getPosition();
-	auto Mezcla = [](SColor a, SColor b, float k) { return a.getInterpolated(b, 1.f - k); };
-	for(auto* hijo : win->getChildren()) {
-		if(hijo->getType() != irr::gui::EGUIET_BUTTON || !hijo->isVisible() || hijo == win->getCloseButton())
-			continue;
-		const auto r = hijo->getAbsolutePosition();
-		const bool encima = r.isPointInside(m) && hijo->isEnabled();
-		float& b = brillo[hijo];
-		b += ((encima ? 1.f : 0.f) - b) * (1.f - std::exp(-dt / 70.f));
-		const bool hundido = encima && static_cast<irr::gui::IGUIButton*>(hijo)->isPressed();
-		const float bx0 = (float)r.UpperLeftCorner.X, by0 = (float)r.UpperLeftCorner.Y + (hundido ? 1.5f * s : 0);
-		const float bx1 = (float)r.LowerRightCorner.X, by1 = (float)r.LowerRightCorner.Y + (hundido ? 1.5f * s : 0);
-		// tapa el boton de EDOPro con el fondo
-		RectV(bx0 - 2, by0 - 2, bx1 + 2, by1 + 2, SColor(255, 11, 15, 25), SColor(255, 9, 12, 20));
-		if(b > 0.01f)
-			Brillo({ (bx0 + bx1) / 2, (by0 + by1) / 2 }, (bx1 - bx0) * 0.9f, escala(SColor(255, 255, 190, 70), 0.35f * b));
-		// cuerpo: azul profundo que se vuelve dorado al pasar el raton
-		const SColor arriba = Mezcla(SColor(255, 30, 52, 88), SColor(255, 92, 70, 28), b), abajo = Mezcla(SColor(255, 12, 20, 38), SColor(255, 46, 32, 10), b);
-		RectV(bx0, by0, bx1, by1, hundido ? abajo : arriba, hundido ? arriba : abajo);
-		RectV(bx0, by0, bx1, by0 + (by1 - by0) * 0.45f, escala(SColor(255, 255, 255, 255), 0.08f + 0.06f * b), SColor(255, 0, 0, 0), true);
-		Contorno(bx0, by0, bx1 - 1, by1 - 1, 1, Mezcla(SColor(255, 90, 110, 150), SColor(255, 255, 210, 110), b));
-		// acento a la izquierda que crece
-		const float ah = (by1 - by0) * (0.35f + 0.45f * b);
-		RectV(bx0 + 4 * s, (by0 + by1) / 2 - ah / 2, bx0 + 7 * s, (by0 + by1) / 2 + ah / 2, SColor(255, 255, 215, 110), SColor(255, 220, 150, 40));
-		if(fNom) {
-			const irr::core::recti rt((int)(bx0 + 8 * s * b), (int)by0, (int)bx1, (int)by1);
-			const SColor ct = hijo->isEnabled() ? Mezcla(SColor(255, 225, 232, 245), SColor(255, 255, 230, 150), b) : SColor(255, 110, 115, 125);
-			Texto(fNom, hijo->getText(), rt, ct, true, &rt);
-		}
+
+	if(!PillSDF(x0, y0, x1, y1, top, bot, brd, radio, std::max(1.f, s), shine, 1.f)) {
+		RectV(x0, y0, x1, y1, top, bot);
+		if(primary || active)
+			RectV(x0 + 1, y0 + 1, x1 - 1, y0 + h * 0.38f, SColor(45, 255, 255, 255), SColor(0, 255, 255, 255));
+		Contorno(x0, y0, x1 - 1, y1 - 1, 1, brd);
+	}
+	if(fMini) {
+		const irr::core::recti tr(rect.UpperLeftCorner.X + 6, rect.UpperLeftCorner.Y, rect.LowerRightCorner.X - 6, rect.LowerRightCorner.Y);
+		Texto(fMini, label, tr, txt, true, &tr);
 	}
 }
 
-// true si el punto cae sobre el panel de la carta (a la izquierda): ahi los clics no son del tablero
+// true si el punto cae sobre el panel de la carta (a la izquierda) o sobre los paneles/ajustes de Fino
 bool SobrePanelCarta(int x, int y) {
-	return panel_aplicado && P.code && P.caja.isPointInside({ x, y });
+	if(IsSettingsOpen() || IsFileSaveOpen())
+		return true;
+	if(panel_aplicado && P.code && P.caja.isPointInside({ x, y }))
+		return true;
+	return SobrePanelesDuelo(x, y);
 }
 
 bool Rueda(float delta, int x, int y) {
@@ -1858,6 +2177,7 @@ bool PanelMouseEvento(const irr::SEvent& ev) {
 }
 
 void DrawPanel() {
+	BeginCardTextTooltipFrame();
 	auto g = mainGame;
 	const bool duelo = g->dInfo.isInDuel && !g->is_building;
 	PrepararControles(duelo);
@@ -1874,7 +2194,7 @@ void DrawPanel() {
 		P.aparecer = 0;
 		P.scroll = P.scroll_obj = 0;
 		P.dragging_scroll = false;
-		P.ancho_wrap = -1;
+		P.rich_text.Invalidate();
 	}
 	if(!code)
 		return;
@@ -2005,27 +2325,24 @@ void DrawPanel() {
 		auto fu = AnchoTexto(fPan, franja) > rb.getWidth() ? fMini : fPan;
 		Texto(fu, franja, rb, alfa(SColor(255, 255, 222, 140)), false, &rb);
 	}
-	// ---- texto del efecto (con saltos de linea y rueda del raton)
+	// ---- texto del efecto (con palabras clave resaltadas, tooltips y rueda del raton)
 	const irr::core::recti rt((int)(X0 + W * 0.05f), (int)(by1 + W * 0.035f), (int)(X1 - W * 0.07f), (int)(Y1 - W * 0.09f));
-	if(P.ancho_wrap != rt.getWidth()) {
-		P.ancho_wrap = rt.getWidth();
-		const auto txt = gDataManager->GetText(code);
-		P.lineas = Envolver(fTexto, std::wstring(txt.data(), txt.size()), rt.getWidth());
-	}
-	const int lh = (int)(fTexto->getDimensionustring(irr::core::ustring(L"Ag")).Height * 1.08f);
-	P.line_h = (float)std::max(lh, 10);
+	const auto txtv = gDataManager->GetText(code);
+	const std::wstring txt(txtv.data(), txtv.size());
+	float total = 0.f, lhF = 16.f;
+	PrepareRichCardText(P.rich_text, fTexto, code, txt, rt.getWidth(), 1.08f, total, lhF);
+	P.line_h = lhF;
 	P.scroll_view_h = (float)rt.getHeight();
-	const float total = (float)(lh * P.lineas.size());
 	P.max_scroll = std::max(0.f, total - rt.getHeight());
 	P.scroll_obj = std::min(P.scroll_obj, P.max_scroll);
-	int y = rt.UpperLeftCorner.Y - (int)P.scroll;
-	for(const auto& l : P.lineas) {
-		if(y + lh >= rt.UpperLeftCorner.Y && y <= rt.LowerRightCorner.Y) {
-			const irr::core::recti rl(rt.UpperLeftCorner.X, y, rt.LowerRightCorner.X, y + lh);
-			fTexto->drawustring(irr::core::ustring(l.c_str()), rl, alfa(SColor(255, 240, 242, 248)), false, true, &rt);
-		}
-		y += lh;
-	}
+	const auto mposPanel = g->device->getCursorControl()->getPosition();
+	auto visModal = [](irr::gui::IGUIElement* el) { return el && el->isVisible(); };
+	const bool veloModal = visModal(g->wQuery) || visModal(g->wOptions) || visModal(g->wHand) ||
+						   visModal(g->wFTSelect) || visModal(g->wMessage);
+	const bool allowKwHover = !IsSettingsOpen() && !IsFileSaveOpen() && !InspeccionActiva() &&
+							  !ChatCapturandoTeclado() && !P.dragging_scroll && !veloModal &&
+							  !SobrePanelesDuelo(mposPanel.X, mposPanel.Y);
+	DrawRichCardText(P.rich_text, fTexto, rt, P.caja, P.scroll, a, SColor(255, 240, 242, 248), lhF, allowKwHover);
 	// barra de desplazamiento interactiva (clic/arrastre con mouse)
 	if(P.max_scroll > 0) {
 		const float sx = X1 - W * 0.045f, sy0 = (float)rt.UpperLeftCorner.Y, sy1 = (float)rt.LowerRightCorner.Y;
@@ -2053,18 +2370,34 @@ void DrawPanel() {
 	}
 }
 
+void RegistrarArco(const ClientCard* c, float ms, float alto) {
+	if(alto > 0) {
+		arcos[c] = ms;
+		alturas[c] = alto;
+	} else {
+		arcos.erase(c);
+		alturas.erase(c);
+	}
+}
+
+void LimpiarArco(const ClientCard* c) {
+	arcos.erase(c);
+	alturas.erase(c);
+}
+
 // despues de la interfaz: solo avanza el reloj del HUD
-namespace { void DibujarCartel(float dt); void DibujarManos(float dt); }
 void DrawHUD() {
 	if(!mainGame->dInfo.isInDuel)
 		FinDuelo();
 	const float dt = (float)std::min<uint32_t>(mainGame->delta_time, 50);
 	reloj += dt;
 	AvanzarAtaque(dt);
+	DibujarChatDuelo(dt);
+	DibujarLogDuelo(dt);
+	DibujarAjustesDuelo(dt);
 	DibujarAnim2D();
 	DibujarDestellos();
 	DibujarPeligros();
-	// DibujarMenuInicio(); // desactivado: hay que rediseñarlo
 	DibujarSelectores();
 	DibujarCartel(dt);
 	DibujarManos(dt);
@@ -2080,6 +2413,10 @@ void DrawHUD() {
 	DibujarPosicion3D();
 	DibujarInfo3D();
 	DibujarInspeccion();
+	if(!InspeccionActiva()) {
+		DibujarTooltipLP();
+		DrawCardTextTooltip();
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -2126,11 +2463,6 @@ irr::core::vector3df OffsetAtaque(float t) {
 	return golpe * (1 - e) + irr::core::vector3df(0, 0, 0.35f * (1 - e));
 }
 
-vector2df Pantalla(irr::core::vector3df p) {
-	auto s = mainGame->device->getSceneManager()->getSceneCollisionManager()->getScreenCoordinatesFrom3DPosition(p, mainGame->camera);
-	return vector2df((float)s.X, (float)s.Y);
-}
-
 void AvanzarAtaque(float dt) {
 	if(!A.carta || A.t < 0)
 		return;
@@ -2152,8 +2484,21 @@ void AvanzarAtaque(float dt) {
 			E.extra = false;
 			E.tinte = SColor(255, 255, 165, 70);
 		}
-		Impacto(Pantalla(A.destino + irr::core::vector3df(0, 0, 0.1f)), H * (A.directo ? 0.24f : 0.17f));
+		const vector2df pImp = Pantalla(A.destino + irr::core::vector3df(0, 0, 0.1f));
+		Impacto(pImp, H * (A.directo ? 0.24f : 0.17f));
 		Sacudir((A.directo || A.fuerte) ? 0.4f : 0.22f, (A.directo || A.fuerte) ? 750.f : 450.f);
+		if((A.directo || A.fuerte) && (!gGameConfig || gGameConfig->ultra_duel_vfx) && mainGame && mainGame->driver) {
+			const auto scr = mainGame->driver->getScreenSize();
+			if(scr.Width > 0 && scr.Height > 0) {
+				shaders::TriggerShockwave(
+					pImp.X / (float)scr.Width,
+					pImp.Y / (float)scr.Height,
+					A.directo ? 0.58f : 0.48f,
+					A.directo ? 0.84f : 0.64f,
+					A.directo ? 0.038f : 0.030f,
+					SColor(255, 255, 178, 72));
+			}
+		}
 	}
 	if(A.t >= A.dur)
 		A = Ataque{};
@@ -2220,18 +2565,23 @@ bool AtaqueOffset(const ClientCard* pcard, float* x, float* y, float* z) {
 	return true;
 }
 
-#include "fino_anim.inc"
-#include "fino_anim2.inc"
-#include "fino_menus.inc"
-#include "fino_carta3d.inc"
-#include "fino_inspeccion.inc"
-#include "fino_selector.inc"
-#include "fino_efectos.inc"
-#include "fino_peligros.inc"
-#include "fino_principios.inc"
-#include "fino_mensajes.inc"
-#include "fino_deck.inc"
-#include "fino_servers.inc"
+vector2df Pantalla(irr::core::vector3df p) {
+	auto s = mainGame->device->getSceneManager()->getSceneCollisionManager()->getScreenCoordinatesFrom3DPosition(p, mainGame->camera);
+	return vector2df((float)s.X, (float)s.Y);
+}
+
+bool AnimacionActiva() {
+	return E.activo || A.carta != nullptr;
+}
+
+bool AtaqueEnCurso() {
+	return A.carta != nullptr && A.t >= 0;
+}
+
+void MarcarDemoGrande() {
+	E.extra = true;
+	E.grande = true;
+}
 
 }
 }

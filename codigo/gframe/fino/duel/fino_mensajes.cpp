@@ -1,23 +1,41 @@
+#include "../fino_internal.h"
+
+namespace ygo {
+namespace fino {
+
 // ---------------------------------------------------------------------------
 // fino_mensajes.inc: cartel de instrucciones al centro, piedra-papel-tijera y su choque
 // ---------------------------------------------------------------------------
 namespace {
-// ---- cartel de instrucciones ("Selecciona...", "Escoge...") en el medio de la pantalla
+// ---- cartel de instrucciones ("Selecciona...", "Escoge...") arriba-centro debajo del Turno
 std::wstring cartel_txt;
 float cartel_t = 0;
+
+bool HayModalInstruccionVisible() {
+	auto g = mainGame;
+	if(!g)
+		return false;
+	auto vis = [](irr::gui::IGUIElement* el) { return el && el->isVisible(); };
+	return vis(g->wQuery) || vis(g->wOptions) || vis(g->wCardSelect) || vis(g->wCardDisplay) ||
+		   vis(g->wPosSelect) || vis(g->wHand) || vis(g->wFTSelect) || vis(g->wMessage) ||
+		   vis(g->wANNumber) || vis(g->wANCard) || vis(g->wANAttribute) || vis(g->wANRace);
+}
+
+} // namespace
+
 void DibujarCartel(float dt) {
 	auto g = mainGame;
 	if(!g->stHintMsg)
 		return;
 	OcultarOriginal(g->stHintMsg);
-	// la caja para escribir en el chat, igual de ancha pero centrada
-	if(g->wChat && g->wChat->isVisible()) {
+	// la caja para escribir en el chat fuera de duelo (en duelo usa el chat flotante estilo LoL)
+	if(!g->dInfo.isInDuel && g->wChat && g->wChat->isVisible()) {
 		const auto r = g->wChat->getRelativePosition();
 		const irr::s32 x0 = ((irr::s32)g->driver->getScreenSize().Width - r.getWidth()) / 2;
 		if(r.UpperLeftCorner.X != x0)
 			g->wChat->setRelativePosition(irr::core::vector2di(x0, r.UpperLeftCorner.Y));
 	}
-	const bool vis = g->stHintMsg->isVisible() && g->dInfo.isInDuel;
+	const bool vis = g->stHintMsg->isVisible() && g->dInfo.isInDuel && !HayModalInstruccionVisible();
 	const std::wstring txt = vis ? std::wstring(g->stHintMsg->getText()) : L"";
 	if(txt.empty()) {
 		cartel_t = 0;
@@ -30,34 +48,62 @@ void DibujarCartel(float dt) {
 	}
 	cartel_t += dt;
 	FuentesHUD();
-	if(!fNom)
+	if(!fPan && !fNom)
 		return;
+	auto* fuente = fPan ? fPan : fNom;
 	const auto sz = g->driver->getScreenSize();
 	const float W = (float)sz.Width, H = (float)sz.Height, s = H / 640.f;
-	const float e = easeOutCubic(clamp01(cartel_t / 220.f));
-	const float cx = W / 2, cy = H * 0.5f;
-	const int wt = AnchoTexto(fNom, txt);
-	const float media = (wt / 2.f + 70 * s) * (0.6f + 0.4f * e), alto = 34 * s;
-	const float y0 = cy - alto / 2, y1 = cy + alto / 2;
-	const irr::u32 A = (irr::u32)(225 * e);
-	// franja oscura que se desvanece hacia los lados
-	RectH(cx - media, y0, cx, y1, SColor(0, 8, 10, 18), SColor(A, 8, 10, 18));
-	RectH(cx, y0, cx + media, y1, SColor(A, 8, 10, 18), SColor(0, 8, 10, 18));
-	// filos dorados arriba y abajo
-	const float g2 = std::max(1.5f, 1.6f * s);
-	const SColor oro((irr::u32)(255 * e), 235, 190, 80), oro0(0, 235, 190, 80);
-	for(float yy : { y0, y1 - g2 }) {
-		RectH(cx - media, yy, cx, yy + g2, oro0, oro);
-		RectH(cx, yy, cx + media, yy + g2, oro, oro0);
+	const float e = easeOutCubic(clamp01(cartel_t / 190.f));
+	const float cx = W * 0.5f;
+
+	// Envolver texto si es muy largo para que nunca se salga ni choque con los paneles de LP
+	const float maxBoxW = std::min(W * 0.56f, 560.f * s);
+	const float padLeft = 34.f * s, padRight = 20.f * s;
+	const auto lineas = Envolver(fuente, txt, (int)std::max(120.f * s, maxBoxW - padLeft - padRight));
+	int maxLineW = 0;
+	for(const auto& l : lineas)
+		maxLineW = std::max(maxLineW, AnchoTexto(fuente, l));
+	const float lh = 19.f * s;
+	const float boxW = std::min(maxBoxW, std::max(190.f * s, (float)maxLineW + padLeft + padRight));
+	const float boxH = std::max(30.f * s, (float)lineas.size() * lh + 11.f * s);
+
+	// Ubicado arriba-centro justo debajo del hexagono de Turno (sin tapar tablero ni modales)
+	const float slideY = -(1.f - e) * 10.f * s;
+	const float x0 = cx - boxW * 0.5f, x1 = cx + boxW * 0.5f;
+	const float y0 = 76.f * s + slideY, y1 = y0 + boxH;
+	const float cy = (y0 + y1) * 0.5f;
+
+	const float pulso = 0.72f + 0.28f * std::sin(TiempoSegundos() * 3.4f);
+	const SColor cOro(255, 240, 196, 78);
+
+	// Halo dorado sutil detras de la capsula
+	Brillo({ cx, cy }, boxW * 0.52f, escala(cOro, 0.10f * e * pulso));
+
+	// Capsula Glassmorphism GPU estilo Master Duel
+	if(!PanelVidrio(x0, y0, x1, y1,
+					SColor(186, 14, 19, 34), SColor(218, 8, 11, 20),
+					SColor((irr::u32)(198 * e), 236, 192, 82),
+					std::min(15.f, (boxH * 0.5f) / std::max(0.5f, s)), e, 0.92f)) {
+		RectV(x0, y0, x1, y1, SColor((irr::u32)(225 * e), 14, 18, 30), SColor((irr::u32)(238 * e), 8, 11, 20));
+		Contorno(x0, y0, x1 - 1, y1 - 1, 1, SColor((irr::u32)(195 * e), 232, 188, 78));
 	}
-	Brillo({ cx, y0 }, 40 * s, escala(SColor(255, 255, 210, 120), 0.35f * e));
-	Brillo({ cx, y1 }, 40 * s, escala(SColor(255, 255, 210, 120), 0.35f * e));
-	// texto con un leve latido para que se note que hay que hacer algo
-	const float pulso = 0.88f + 0.12f * std::sin(reloj / 320.f);
-	const irr::u32 v = (irr::u32)(255 * pulso);
-	Texto(fNom, txt, irr::core::recti((int)(cx - media), (int)y0, (int)(cx + media), (int)y1), SColor((irr::u32)(255 * e), 255, v, (irr::u32)(v * 0.92f)), true);
+
+	// Indicador luminoso pulsante a la izquierda
+	const float dx = x0 + 17.f * s;
+	Brillo({ dx, cy }, 18.f * s, escala(cOro, 0.60f * pulso * e));
+	if(!PillSDF(dx - 3.6f * s, cy - 3.6f * s, dx + 3.6f * s, cy + 3.6f * s, cOro, SColor(255, 255, 232, 148), SColor(0, 0, 0, 0), 3.6f * s, 0.f, 0.f, e))
+		Icono(tDisco, dx, cy, 7.2f * s, SColor((irr::u32)(255 * e), 246, 208, 96));
+
+	// Texto claro y legible centrado en el espacio util
+	float ly = y0 + (boxH - (float)lineas.size() * lh) * 0.5f;
+	const SColor txtCol((irr::u32)(255 * e), 250, 244, 226);
+	for(const auto& l : lineas) {
+		Texto(fuente, l, irr::core::recti((int)(x0 + padLeft - 4.f * s), (int)ly, (int)(x1 - padRight + 4.f * s), (int)(ly + lh)), txtCol, true);
+		ly += lh;
+	}
 }
 
+namespace {
 // ---- piedra, papel o tijera: tres cartas grandes al centro
 // btnHand[0] = tijera (f1), [1] = piedra (f2), [2] = papel (f3); se muestran piedra, papel, tijera
 const int ORDEN_MANO[3] = { 1, 2, 0 };
@@ -66,6 +112,8 @@ irr::core::recti r_mano[3];
 float mano_hover[3] = {};
 float manos_t = 0;
 int mano_apretada = -1;
+} // namespace
+
 void DibujarManos(float dt) {
 	auto g = mainGame;
 	for(auto& r : r_mano)
@@ -113,8 +161,6 @@ void DibujarManos(float dt) {
 				  SColor((irr::u32)(255 * clamp01(ent)), 240, 240, 245), true);
 	}
 }
-
-} // namespace
 
 bool ClicManos(const irr::SEvent& ev) {
 	auto g = mainGame;
@@ -236,3 +282,6 @@ void ChoqueManos(uint32_t codigo, float cuadro) {
 		Texto(fLP, txt, r, SColor(A, col.getRed(), col.getGreen(), col.getBlue()), true);
 	}
 }
+
+} // namespace fino
+} // namespace ygo

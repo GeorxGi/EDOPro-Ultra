@@ -1,3 +1,9 @@
+#include "../fino_internal.h"
+#include "utils.h"
+
+namespace ygo {
+namespace fino {
+
 // EDOPro Fino: efectos escogidos en el Reproductor (se incluye dentro de namespace fino en fino_fx.cpp)
 //  - areas magicas (imitacion de Magic Area VFX) al activar magias, trampas y efectos de monstruo
 //  - destellos (REEBOO Pickup Sparkle) para resaltar subidas de ATK/DEF
@@ -157,7 +163,9 @@ namespace {
 std::vector<std::string> fondos;
 irr::video::ITexture* fondo_duelo = nullptr;
 bool fondo_escogido = false;
-int fondo_indice = -1; // -1 = el de siempre
+int fondo_indice = -2; // -2 = arena animada GPU, -1 = fondo clasico EDOPro, 0..N-1 = fondos estaticos
+float arena_turn_blend = 0.f;
+float arena_battle_blend = 0.f;
 irr::video::ITexture* tActivable = nullptr;
 bool activable_buscado = false;
 
@@ -169,8 +177,16 @@ void CargarFondos() {
 }
 
 void PonerFondo(int n) {
-	fondo_indice = n < (int)fondos.size() ? n : -1;
-	fondo_duelo = fondo_indice >= 0 ? mainGame->driver->getTexture(("./textures/fino/fondos/" + fondos[fondo_indice]).data()) : nullptr;
+	if(n <= -2) {
+		fondo_indice = -2;
+		fondo_duelo = nullptr;
+	} else if(n >= 0 && n < (int)fondos.size()) {
+		fondo_indice = n;
+		fondo_duelo = mainGame->driver->getTexture(("./textures/fino/fondos/" + fondos[fondo_indice]).data());
+	} else {
+		fondo_indice = -1;
+		fondo_duelo = nullptr;
+	}
 }
 
 } // namespace
@@ -204,11 +220,27 @@ bool DibujarFondoDuelo() {
 		fondo_escogido = false;
 		return false;
 	}
+	const bool gpuVfx = !gGameConfig || gGameConfig->ultra_duel_vfx;
 	if(!fondo_escogido) {
-		// uno nuevo en cada duelo: cualquiera de los SBS o el de siempre
 		fondo_escogido = true;
 		CargarFondos();
-		PonerFondo((int)azar(0, (float)fondos.size() + 1));
+		if(gpuVfx)
+			PonerFondo(-2); // por defecto: arena animada en GPU
+		else
+			PonerFondo((int)azar(0, (float)fondos.size() + 1));
+	}
+	if(fondo_indice == -2 && gpuVfx) {
+		const auto& d = mainGame->dInfo;
+		const float dt = (float)std::min<uint32_t>(mainGame->delta_time, 50);
+		const bool turnoMio = (d.turn % 2 && d.isFirst) || (!(d.turn % 2) && !d.isFirst);
+		const float targetTurn = turnoMio ? 0.f : 1.f;
+		const bool enBatalla = EnFaseBatalla();
+		const float targetBattle = enBatalla ? 1.f : 0.f;
+		const float k = std::min(1.f, dt / 450.f);
+		arena_turn_blend += (targetTurn - arena_turn_blend) * k;
+		arena_battle_blend += (targetBattle - arena_battle_blend) * k;
+		if(shaders::DrawDuelBackground(mainGame->driver, TiempoSegundos(), arena_turn_blend, arena_battle_blend))
+			return true;
 	}
 	if(!fondo_duelo)
 		return false;
@@ -224,11 +256,20 @@ bool DibujarFondoDuelo() {
 	return true;
 }
 
-// boton de la barra: pasa al siguiente fondo (despues del ultimo vuelve el de siempre)
+// boton de la barra: alterna GPU Arena -> fondos estaticos -> fondo clasico EDOPro
 void CambiarFondo() {
 	CargarFondos();
 	fondo_escogido = true;
-	PonerFondo(fondo_indice + 1 >= (int)fondos.size() ? -1 : fondo_indice + 1);
+	const bool gpuVfx = !gGameConfig || gGameConfig->ultra_duel_vfx;
+	if(fondo_indice == -2) {
+		PonerFondo(fondos.empty() ? -1 : 0);
+	} else if(fondo_indice == -1) {
+		PonerFondo(gpuVfx ? -2 : (fondos.empty() ? -1 : 0));
+	} else if(fondo_indice + 1 < (int)fondos.size()) {
+		PonerFondo(fondo_indice + 1);
+	} else {
+		PonerFondo(-1);
+	}
 }
 
 // anillo de "se puede activar" (mazo, cementerio, zonas): circulo magico nuevo si esta, si no el de EDOPro
@@ -240,3 +281,6 @@ irr::video::ITexture* TexActivable(irr::video::ITexture* original) {
 	}
 	return tActivable ? tActivable : original;
 }
+
+} // namespace fino
+} // namespace ygo

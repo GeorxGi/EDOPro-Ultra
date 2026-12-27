@@ -1,3 +1,8 @@
+#include "../fino_internal.h"
+
+namespace ygo {
+namespace fino {
+
 // EDOPro Fino: carta en 3D de verdad (se incluye dentro de namespace fino en fino_fx.cpp)
 // Imitacion del HoloCard de React Bits: la carta se inclina con perspectiva real (la tarjeta grafica
 // corrige la textura, asi no se deforma), con resorte, sombra, brillo de luz y, en las cartas fuertes,
@@ -11,16 +16,13 @@ irr::video::ITexture* tFoil[7] = {};
 const char* FOILS[7] = { "bursts", "plano", "secreta", "diamantes", "destellos", "anillos", "estelar" };
 bool foil_buscado = false;
 
-struct Holo {
-	float tx = 0, ty = 0, vtx = 0, vty = 0;           // inclinacion (radianes) y su velocidad
-	float lx = 0.36f, ly = 0.26f, vlx = 0, vly = 0;    // luz sobre la carta (0..1)
-	float lift = 1, vlift = 0;                         // escala al pasar el raton
-	float reloj = 0;                                   // para el vaiven cuando nadie la toca
-};
+} // namespace
 
 float giro_carta = 0; // giro en el plano de la pantalla (cartas en defensa)
 // recorte horizontal en pantalla (listas con barra): lo que sale de [x0, x1] se desvanece en unos pixeles
 float recorte_x0 = -1e9f, recorte_x1 = 1e9f;
+
+namespace {
 
 struct Pose3D {
 	float cx, cy, w, h, rx, ry;
@@ -31,8 +33,10 @@ void Resorte(float& x, float& v, float meta, float rigidez, float amort, float d
 	x += v * dt;
 }
 
+} // namespace
+
 // avanza el resorte; dentro = raton encima, (px, py) = raton sobre la carta de 0 a 1
-void AvanzarHolo(Holo& H, bool dentro, float px, float py, bool vaiven, float lift_max, float dt_ms, float giro = 1.f) {
+void AvanzarHolo(Holo& H, bool dentro, float px, float py, bool vaiven, float lift_max, float dt_ms, float giro) {
 	float mx = 0, my = 0, lx = 0.36f, ly = 0.26f, lift = 1;
 	if(dentro) {
 		mx = (0.5f - py) * 2 * HOLO_TILT_MAX * giro;
@@ -60,31 +64,48 @@ void AvanzarHolo(Holo& H, bool dentro, float px, float py, bool vaiven, float li
 	}
 }
 
-// punto de la carta (u, v de 0 a 1) en el espacio de la camara: x a la derecha, y hacia abajo, z hacia adentro
+namespace {
+
+// punto de la carta (u, v de 0 a 1) en su propio espacio de camara local (punto de fuga centrado en la carta):
+// x a la derecha, y hacia abajo, z hacia adentro. Evita la distorsion asimetrica en cartas cerca de los bordes.
 irr::core::vector3df Punto3D(const Pose3D& P, float u, float v, float foco) {
-	const auto pantalla = mainGame->driver->getScreenSize();
-	float x = (u - 0.5f) * P.w, y = (v - 0.5f) * P.h, z = 0;
+	float x = (u - 0.5f) * P.w, y = (v - 0.5f) * P.h;
 	if(giro_carta != 0) {
 		const float cg = std::cos(giro_carta), sg = std::sin(giro_carta);
 		const float xr = x * cg - y * sg, yr = x * sg + y * cg;
 		x = xr;
 		y = yr;
 	}
-	// giro en Y (el lado del raton se hunde) y luego en X (arriba se aleja si el raton esta arriba)
+	// rotacion rigida 3D: primero en Y (el lado del raton se hunde) y luego en X (arriba/abajo)
 	const float cy = std::cos(P.ry), sy = std::sin(P.ry);
-	float x1 = x * cy, z1 = x * sy;
+	const float x1 = x * cy, z1 = x * sy;
 	const float cx = std::cos(P.rx), sx = std::sin(P.rx);
-	float y2 = y * cx, z2 = z1 - y * sx;
-	(void)z;
-	return { P.cx - pantalla.Width / 2.f + x1, P.cy - pantalla.Height / 2.f + y2, foco + z2 };
+	const float y2 = y * cx + z1 * sx, z2 = z1 * cx - y * sx;
+	return { x1, y2, foco + z2 };
 }
 
-vector2df Proyectar(const irr::core::vector3df& p, float foco) {
-	const auto pantalla = mainGame->driver->getScreenSize();
-	return { pantalla.Width / 2.f + p.X * foco / p.Z, pantalla.Height / 2.f + p.Y * foco / p.Z };
+void AsegurarFoils() {
+	if(foil_buscado)
+		return;
+	foil_buscado = true;
+	for(int k = 0; k < 7; ++k) {
+		const std::string ruta = std::string("./textures/fino/foil_") + FOILS[k] + ".png";
+		if(std::ifstream(ruta).good())
+			tFoil[k] = mainGame->driver->getTexture(ruta.c_str());
+	}
 }
 
-// dibuja una malla de la carta con perspectiva real; color(u, v) da el color de cada vertice
+} // namespace
+
+irr::video::ITexture* ObtenerFoil(int tipo_foil) {
+	AsegurarFoils();
+	irr::video::ITexture* foil = tFoil[((tipo_foil % 7) + 7) % 7];
+	return foil ? foil : tFoil[0];
+}
+
+namespace {
+
+// dibuja una malla de la carta con perspectiva real (solo fallback cuando el driver no soporta GLSL)
 template<typename F>
 void Malla3D(irr::video::ITexture* tex, const Pose3D& P, int nu, int nv, F color, bool sumar) {
 	auto driver = mainGame->driver;
@@ -105,7 +126,7 @@ void Malla3D(irr::video::ITexture* tex, const Pose3D& P, int nu, int nv, F color
 			vx.TCoords = irr::core::vector2df(u, w);
 			vx.Color = color(u, w);
 			if(recortar) {
-				const float sx = W / 2 + p.X * foco / p.Z;
+				const float sx = P.cx + p.X * foco / p.Z;
 				const float k = clamp01((sx - recorte_x0) / 4.f) * clamp01((recorte_x1 - sx) / 4.f);
 				if(sumar)
 					vx.Color = SColor(vx.Color.getAlpha(), (irr::u32)(vx.Color.getRed() * k), (irr::u32)(vx.Color.getGreen() * k), (irr::u32)(vx.Color.getBlue() * k));
@@ -121,12 +142,14 @@ void Malla3D(irr::video::ITexture* tex, const Pose3D& P, int nu, int nv, F color
 			const irr::u16 a = (irr::u16)(j * (nu + 1) + i), b = a + 1, c = (irr::u16)(a + nu + 1), d = c + 1;
 			ind.insert(ind.end(), { a, b, c, d, c, b });
 		}
-	// proyeccion: un pixel de la pantalla por unidad a la distancia "foco" (la carta queda del tamano pedido)
+	// proyeccion off-axis centrada en (P.cx, P.cy): perspectiva 100% simetrica sin importar la posicion en pantalla
 	irr::core::matrix4 proy;
 	proy.makeIdentity();
 	const float lejos = 100000.f, cerca = 1.f;
 	proy[0] = 2 * foco / W;
 	proy[5] = 2 * foco / H;
+	proy[8] = (2.f * P.cx / W) - 1.f;
+	proy[9] = 1.f - (2.f * P.cy / H);
 	proy[10] = lejos / (lejos - cerca);
 	proy[11] = 1;
 	proy[14] = -cerca * lejos / (lejos - cerca);
@@ -159,7 +182,7 @@ void Malla3D(irr::video::ITexture* tex, const Pose3D& P, int nu, int nv, F color
 	driver->setTransform(irr::video::ETS_WORLD, viejaW);
 }
 
-// arcoiris del componente (azul, celeste, verde, amarillo, naranja, rosado)
+// arcoiris del componente (usado solo en el fallback sin GLSL)
 irr::core::vector3df Tono(float t) {
 	t = std::fabs((t * 0.5f - std::floor(t * 0.5f)) * 2 - 1);
 	auto Mezcla = [](irr::core::vector3df a, irr::core::vector3df b, float k) { return a + (b - a) * k; };
@@ -176,30 +199,127 @@ SColor ColorV(const irr::core::vector3df& c, float k) {
 	return SColor(255, B(c.X), B(c.Y), B(c.Z));
 }
 
+} // namespace
+
 // carta completa: sombra, cara, foil (si holo) y brillo de la luz. alfa = 0..1
-void DibujarCarta3D(irr::video::ITexture* tex, const Holo& H, float cx, float cy, float w, float h, bool holo, float alfa, bool sombra = true, int tipo_foil = 0) {
-	if(!tex)
+void DibujarCarta3D(irr::video::ITexture* tex, const Holo& H, float cx, float cy, float w, float h, bool holo, float alfa, bool sombra, int tipo_foil) {
+	if(!tex || alfa <= 0.001f)
 		return;
-	if(!foil_buscado) {
-		foil_buscado = true;
-		for(int k = 0; k < 7; ++k) {
-			const std::string ruta = std::string("./textures/fino/foil_") + FOILS[k] + ".png";
-			if(std::ifstream(ruta).good())
-				tFoil[k] = mainGame->driver->getTexture(ruta.c_str());
-		}
-	}
-	const Pose3D P{ cx, cy, w * H.lift, h * H.lift, H.tx, H.ty };
+	auto* driver = mainGame->driver;
+	const bool enable3D = !gGameConfig || gGameConfig->ultra_card_3d;
+	const float foilScale = enable3D
+		? clamp01((gGameConfig ? (float)gGameConfig->ultra_foil_intensity : 100.f) / 100.f)
+		: 0.f;
+	const float effTx = enable3D ? H.tx : 0.f;
+	const float effTy = enable3D ? H.ty : 0.f;
+	const float effLift = enable3D ? H.lift : 1.f;
+	const Pose3D P{ cx, cy, w * effLift, h * effLift, effTx, effTy };
 	const float foco = P.w * HOLO_PERSPECTIVA;
 	if(sombra) {
 		// sombra suave que sigue la inclinacion
-		Brillo({ cx - H.ty / HOLO_TILT_MAX * 10.f * (w / 320.f) * 7, cy + h * 0.06f + H.tx / HOLO_TILT_MAX * 10.f * (w / 320.f) * 7 },
-			   h * 1.05f * (0.9f + (H.lift - 1) * 1.5f), escala(SColor(255, 0, 0, 0), 0.5f * alfa));
+		Brillo({ cx - effTy / HOLO_TILT_MAX * 10.f * (w / 320.f) * 7, cy + h * 0.06f + effTx / HOLO_TILT_MAX * 10.f * (w / 320.f) * 7 },
+			   h * 1.05f * (0.9f + (effLift - 1) * 1.5f), escala(SColor(255, 0, 0, 0), 0.5f * alfa));
 	}
+	irr::video::ITexture* foil = (enable3D && foilScale > 0.001f) ? ObtenerFoil(tipo_foil) : nullptr;
+	const float inclinada = [&] {
+		const float l = std::sqrt(std::sin(effTx) * std::sin(effTx) + std::sin(effTy) * std::sin(effTy));
+		const float k = clamp01((l - 0.004f) / (0.07f - 0.004f)); // con poca inclinacion ya despierta
+		return k * k * (3 - 2 * k);
+	}();
+	const float despierto = 0.5f + 0.5f * inclinada; // el foil siempre se ve; al inclinar brilla mas
+
+	// Ruta principal en GPU: 1 solo quad (4 vertices) en 1 pasada con shader GLSL por pixel
+	if(shaders::EnsureCardShader(driver)) {
+		const auto pantalla = driver->getScreenSize();
+		const float W = (float)pantalla.Width, Hscr = (float)pantalla.Height;
+		if(W <= 1.f || Hscr <= 1.f)
+			return;
+
+		auto A3DCam = [](const irr::core::vector3df& p) {
+			return irr::core::vector3df(p.X, -p.Y, p.Z); // y hacia arriba para la camara
+		};
+
+		irr::video::S3DVertex qv[4];
+		const float us[4] = { 0.f, 1.f, 0.f, 1.f };
+		const float vs[4] = { 0.f, 0.f, 1.f, 1.f };
+		for(int k = 0; k < 4; ++k) {
+			qv[k].Pos = A3DCam(Punto3D(P, us[k], vs[k], foco));
+			qv[k].TCoords = irr::core::vector2df(us[k], vs[k]);
+			qv[k].Color = SColor(255, 255, 255, 255);
+		}
+		static const irr::u16 qidx[6] = { 0, 1, 2, 2, 1, 3 };
+
+		const irr::core::vector3df centro = A3DCam(Punto3D(P, 0.5f, 0.5f, foco));
+		irr::core::vector3df tx = A3DCam(Punto3D(P, 1.f, 0.5f, foco)) - centro;
+		irr::core::vector3df ty = A3DCam(Punto3D(P, 0.5f, 1.f, foco)) - centro;
+		tx.normalize();
+		ty.normalize();
+		irr::core::vector3df n = tx.crossProduct(ty);
+		n.normalize();
+
+		const float aspect = P.h / std::max(P.w, 1.f);
+		const irr::core::vector3df lampara =
+			centro
+			+ tx * ((H.lx - 0.5f) * 1.1f * P.w)
+			+ ty * ((H.ly - 0.5f) * 1.1f * P.w * aspect)
+			+ n * (0.9f * P.w);
+
+		irr::core::matrix4 proy;
+		proy.makeIdentity();
+		const float lejos = 100000.f, cerca = 1.f;
+		proy[0] = 2.f * foco / W;
+		proy[5] = 2.f * foco / Hscr;
+		proy[8] = (2.f * P.cx / W) - 1.f;
+		proy[9] = 1.f - (2.f * P.cy / Hscr);
+		proy[10] = lejos / (lejos - cerca);
+		proy[11] = 1.f;
+		proy[14] = -cerca * lejos / (lejos - cerca);
+		proy[15] = 0.f;
+
+		shaders::CardParams cp;
+		cp.worldMat.makeIdentity();
+		cp.camPos = irr::core::vector3df(0.f, 0.f, 0.f);
+		cp.lightPos = lampara;
+		cp.normal = n;
+		cp.tangentX = tx;
+		cp.tangentY = ty;
+		cp.screenWidth = W;
+		cp.clipX0 = recorte_x0;
+		cp.clipX1 = recorte_x1;
+		cp.aspect = aspect;
+		cp.alpha = alfa;
+		cp.cornerRadius = 0.030f;
+		cp.edgeSoftness = 1.35f / std::max(P.w, 24.f);
+		cp.alphaCutoff = 0.f;
+		cp.holoIntensity = (holo && foil) ? (0.48f * despierto * foilScale) : 0.f;
+		cp.parallaxDepth = 0.034f * foilScale;
+		cp.timePhase = 0.f;
+		cp.glareStrength = enable3D ? (0.25f + 0.75f * foilScale) : 0.f;
+		cp.fresnelStrength = 0.24f * foilScale;
+		cp.bevelStrength = enable3D ? ((holo ? 0.36f : 0.22f) * (0.35f + 0.65f * foilScale)) : 0.f;
+		cp.foilTintMix = (holo && foilScale > 0.001f) ? 0.85f : 0.f;
+		cp.hoverBoost = enable3D ? clamp01((effLift - 1.f) / 0.04f) : 0.f;
+
+		shaders::SetCardParams(cp);
+		auto mat = shaders::MakeCardMaterial(driver, tex, holo ? foil : nullptr, false, false, false);
+
+		const irr::core::matrix4 viejaP = driver->getTransform(irr::video::ETS_PROJECTION);
+		const irr::core::matrix4 viejaV = driver->getTransform(irr::video::ETS_VIEW);
+		const irr::core::matrix4 viejaW = driver->getTransform(irr::video::ETS_WORLD);
+		driver->setTransform(irr::video::ETS_PROJECTION, proy);
+		driver->setTransform(irr::video::ETS_VIEW, irr::core::IdentityMatrix);
+		driver->setTransform(irr::video::ETS_WORLD, irr::core::IdentityMatrix);
+		driver->setMaterial(mat);
+		driver->drawIndexedTriangleList(qv, 4, qidx, 2);
+		driver->setTransform(irr::video::ETS_PROJECTION, viejaP);
+		driver->setTransform(irr::video::ETS_VIEW, viejaV);
+		driver->setTransform(irr::video::ETS_WORLD, viejaW);
+		return;
+	}
+
+	// Fallback sin GLSL (drivers antiguos / software)
 	const irr::u32 A = (irr::u32)(255 * alfa);
 	Malla3D(tex, P, 1, 1, [&](float, float) { return SColor(A, 255, 255, 255); }, false);
-	// luz: lampara delante de la carta, del lado del raton; halfway por vertice (como el shader)
-	const auto pantalla = mainGame->driver->getScreenSize();
-	(void)pantalla;
 	const float aspect = P.h / P.w;
 	auto Luz = [&](float u, float v, float& sheen, float& shine, float& sx, float& sy) {
 		const auto p = Punto3D(P, u, v, foco);
@@ -224,25 +344,14 @@ void DibujarCarta3D(irr::video::ITexture* tex, const Holo& H, float cx, float cy
 		sx = barrido.dotProduct(tx);
 		sy = barrido.dotProduct(ty);
 	};
-	const float inclinada = [&] {
-		const float l = std::sqrt(std::sin(H.tx) * std::sin(H.tx) + std::sin(H.ty) * std::sin(H.ty));
-		const float k = clamp01((l - 0.004f) / (0.07f - 0.004f)); // con poca inclinacion ya despierta
-		return k * k * (3 - 2 * k);
-	}();
-	const float despierto = 0.5f + 0.5f * inclinada; // el foil siempre se ve; al inclinar brilla mas
-	irr::video::ITexture* foil = tFoil[((tipo_foil % 7) + 7) % 7];
-	if(!foil)
-		foil = tFoil[0];
 	if(holo && foil) {
-		// foil: el patron en gris por el arcoiris que cambia con la luz y la inclinacion
 		Malla3D(foil, P, 14, 20, [&](float u, float v) {
 			float sheen, shine, sx, sy;
 			Luz(u, v, sheen, shine, sx, sy);
 			const float fase = (sx * 0.8f + sy * 0.6f) * 1.9f + (u * 0.25f + v * aspect * 0.25f);
-			return ColorV(Tono(fase) * (1.15f + 0.3f * sheen), 0.85f * 0.85f * 0.65f * despierto * alfa); // 35% menos (pedido del usuario)
+			return ColorV(Tono(fase) * (1.15f + 0.3f * sheen), 0.85f * 0.85f * 0.65f * despierto * alfa);
 		}, true);
 	}
-	// brillo de la luz (glare)
 	Malla3D(tBlanco, P, 14, 20, [&](float u, float v) {
 		float sheen, shine, sx, sy;
 		Luz(u, v, sheen, shine, sx, sy);
@@ -250,4 +359,6 @@ void DibujarCarta3D(irr::video::ITexture* tex, const Holo& H, float cx, float cy
 		return ColorV({ 1, 1, 1 }, g);
 	}, true);
 }
-} // namespace
+
+} // namespace fino
+} // namespace ygo
