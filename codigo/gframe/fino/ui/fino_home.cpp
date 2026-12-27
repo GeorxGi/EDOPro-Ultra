@@ -455,9 +455,13 @@ void DrawMainMenu() {
 	}
 
 	// 3) Renderizar tarjetas de accion (Hero Online + 2x2 + Ajustes + Info + Salir)
+	static int ultHoverHome = -1;
+	int curHoverHome = -1;
 	for(size_t i = 0; i < HM.items.size(); ++i) {
 		const auto& it = HM.items[i];
 		const bool encima = !bloq && it.enabled && it.rect.isPointInside(raton);
+		if(encima)
+			curHoverHome = (int)i;
 		float& hv = HM.hover[std::min<size_t>(i, 9)];
 		hv = clamp01(hv + (encima ? dt / 65.f : -dt / 140.f));
 		const float he = easeOutCubic(hv);
@@ -638,6 +642,11 @@ void DrawMainMenu() {
 	}
 
 	// 4) Modal Glassmorphism de Info / Version / Repositorios
+	if(curHoverHome != ultHoverHome) {
+		if(curHoverHome >= 0)
+			SonidoUltra("ui_hover", 55.f);
+		ultHoverHome = curHoverHome;
+	}
 	if(HM.showInfo)
 		DibujarModalInfoHome(s);
 }

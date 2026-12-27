@@ -100,6 +100,7 @@ void CambiarFondo();
 irr::video::ITexture* TexActivable(irr::video::ITexture* original);
 // sonidos escogidos en el Reproductor (varios por momento, uno al azar)
 bool SonidoMomento(const char* clave);
+bool SonidoUltra(const char* clave, float cooldownMs = 0.f);
 bool SonidoGolpe(int dano);
 bool SonidoActivar(uint32_t code);
 bool SonidoInvocar(uint32_t code, const char* tipo, bool normal);
@@ -109,8 +110,10 @@ void DrawPanel();
 int ArcoMovimiento(ClientCard* pcard, uint32_t desde, uint32_t hasta, uint32_t posicion);
 // ataque animado: devuelve frames a esperar (0 = flecha original)
 int StartAttack(ClientCard* atacante, ClientCard* objetivo, float xd, float yd);
-// desplazamiento de la carta que esta atacando
+// desplazamiento de la carta que esta atacando (legacy compat) y transformacion 3D completa (atacante + defensor + estela 3D)
 bool AtaqueOffset(const ClientCard* pcard, float* x, float* y, float* z);
+bool AtaqueTransform(const ClientCard* pcard, float* m16);
+bool AtaqueFantasmaTransform(const ClientCard* pcard, int paso, float* m16, float* outAlpha);
 // altura extra de la carta durante el arco (0 si no tiene)
 float ArcoAltura(const ClientCard* pcard, float restante_ms);
 // Editor de Mazos moderno (ui/fino_deck.cpp)
@@ -126,6 +129,12 @@ bool DeckEvent(const irr::SEvent& ev);
 void DrawServerBrowser();
 void DrawServerOverlay();
 bool ServerEvent(const irr::SEvent& ev);
+// Lobby / Sala de espera y modal de contrasena (ui/fino_lobby.cpp)
+bool IsLobbyActive();
+bool IsRoomPasswordOpen();
+void DrawLobby();
+void DrawLobbyOverlay();
+bool LobbyEvent(const irr::SEvent& ev);
 // Menu Principal moderno (ui/fino_home.cpp)
 bool IsMainMenuActive();
 bool DrawModernMenuBackground();

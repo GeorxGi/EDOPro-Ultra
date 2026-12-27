@@ -363,6 +363,31 @@ private:
 	irr::s32 idDuelBgParams = -1;
 };
 
+class SummonVfxCallback final : public irr::video::IShaderConstantSetCallBack {
+public:
+	float summonParams[4] = { 0.f, 1.6f, 0.f, 1.f };
+	float summonCenter[4] = { 0.5f, 0.6f, 0.f, 0.75f };
+	float summonColor[4] = { 1.f, 0.8f, 0.3f, 1.f };
+
+	void OnSetConstants(irr::video::IMaterialRendererServices* services, irr::s32 /*userData*/) override {
+		if(!idsResolved) {
+			idSummonParams = services->getPixelShaderConstantID("uSummonParams");
+			idSummonCenter = services->getPixelShaderConstantID("uSummonCenter");
+			idSummonColor = services->getPixelShaderConstantID("uSummonColor");
+			idsResolved = true;
+		}
+		if(idSummonParams >= 0) services->setPixelShaderConstant(idSummonParams, summonParams, 4);
+		if(idSummonCenter >= 0) services->setPixelShaderConstant(idSummonCenter, summonCenter, 4);
+		if(idSummonColor >= 0) services->setPixelShaderConstant(idSummonColor, summonColor, 4);
+	}
+
+private:
+	bool idsResolved = false;
+	irr::s32 idSummonParams = -1;
+	irr::s32 idSummonCenter = -1;
+	irr::s32 idSummonColor = -1;
+};
+
 struct ActiveShockwave {
 	float centerU = 0.5f;
 	float centerV = 0.5f; // 0 = abajo, 1 = arriba (espacio textura GL)
@@ -400,6 +425,7 @@ struct ShaderState {
 	irr::s32 cardDissolveMat = -1;
 	irr::s32 shockwaveMat = -1;
 	irr::s32 duelBgMat = -1;
+	irr::s32 summonVfxMat = -1;
 	BloomExtractCallback* bloomExtractCb = nullptr;
 	GaussianBlurCallback* gaussianBlurCb = nullptr;
 	BloomCompositeCallback* bloomCompositeCb = nullptr;
@@ -408,6 +434,7 @@ struct ShaderState {
 	CardDissolveCallback* cardDissolveCb = nullptr;
 	ShockwaveCallback* shockwaveCb = nullptr;
 	DuelBgCallback* duelBgCb = nullptr;
+	SummonVfxCallback* summonVfxCb = nullptr;
 	std::vector<ActiveShockwave> shockwaves;
 
 	// Render targets gestionados por Irrlicht
@@ -458,6 +485,7 @@ void ResetForNewDriver(irr::video::IVideoDriver* driver) {
 	S.cardDissolveMat = -1;
 	S.shockwaveMat = -1;
 	S.duelBgMat = -1;
+	S.summonVfxMat = -1;
 	if(S.bloomExtractCb) { S.bloomExtractCb->drop(); S.bloomExtractCb = nullptr; }
 	if(S.gaussianBlurCb) { S.gaussianBlurCb->drop(); S.gaussianBlurCb = nullptr; }
 	if(S.bloomCompositeCb) { S.bloomCompositeCb->drop(); S.bloomCompositeCb = nullptr; }
@@ -466,6 +494,7 @@ void ResetForNewDriver(irr::video::IVideoDriver* driver) {
 	if(S.cardDissolveCb) { S.cardDissolveCb->drop(); S.cardDissolveCb = nullptr; }
 	if(S.shockwaveCb) { S.shockwaveCb->drop(); S.shockwaveCb = nullptr; }
 	if(S.duelBgCb) { S.duelBgCb->drop(); S.duelBgCb = nullptr; }
+	if(S.summonVfxCb) { S.summonVfxCb->drop(); S.summonVfxCb = nullptr; }
 	S.shockwaves.clear();
 
 	S.rtScreenW = S.rtScreenH = 0;
@@ -536,6 +565,7 @@ bool EnsurePostShaders(irr::video::IVideoDriver* driver) {
 	S.cardDissolveCb = new CardDissolveCallback();
 	S.shockwaveCb = new ShockwaveCallback();
 	S.duelBgCb = new DuelBgCallback();
+	S.summonVfxCb = new SummonVfxCallback();
 
 	S.bloomExtractMat = CompileGLSLMaterial(driver, isGLES2, "bloom_extract",
 		postVertFile, postVertSrc, "bloom_extract.frag", glsl::kBloomExtractFragBody,
@@ -568,6 +598,10 @@ bool EnsurePostShaders(irr::video::IVideoDriver* driver) {
 	S.duelBgMat = CompileGLSLMaterial(driver, isGLES2, "duel_bg",
 		postVertFile, postVertSrc, "duel_bg.frag", glsl::kDuelBgFragBody,
 		S.duelBgCb, irr::video::EMT_SOLID);
+
+	S.summonVfxMat = CompileGLSLMaterial(driver, isGLES2, "summon_vfx",
+		postVertFile, postVertSrc, "summon_vfx.frag", glsl::kSummonVfxFragBody,
+		S.summonVfxCb, irr::video::EMT_TRANSPARENT_VERTEX_ALPHA);
 
 	EnsureDummyBlackTexture(driver);
 	S.postReady = (S.glassPanelMat >= 0);
@@ -1235,6 +1269,42 @@ bool DrawDuelBackground(
 	S.duelBgCb->duelBgParams[3] = std::max(0.f, std::min(1.f, battlePulse));
 
 	DrawNDCFullscreenQuad(driver, S.duelBgMat, EnsureDummyBlackTexture(driver));
+	driver->setMaterial(irr::video::IdentityMaterial);
+	return true;
+}
+
+bool DrawSummonBackdrop(
+	irr::video::IVideoDriver* driver,
+	int kind,
+	float timeSec,
+	float centerNormX,
+	float centerNormY,
+	float masterAlpha,
+	float burstFlash,
+	float dimAlpha,
+	irr::video::SColor tint) {
+	if(!driver || masterAlpha <= 0.004f || !EnsurePostShaders(driver) || S.summonVfxMat < 0 || !S.summonVfxCb)
+		return false;
+	const auto scr = driver->getScreenSize();
+	if(scr.Width < 2 || scr.Height < 2)
+		return false;
+
+	S.summonVfxCb->summonParams[0] = timeSec;
+	S.summonVfxCb->summonParams[1] = (float)scr.Width / (float)scr.Height;
+	S.summonVfxCb->summonParams[2] = (float)std::max(0, std::min(5, kind));
+	S.summonVfxCb->summonParams[3] = std::max(0.f, std::min(1.f, masterAlpha));
+
+	S.summonVfxCb->summonCenter[0] = std::max(0.05f, std::min(0.95f, centerNormX));
+	S.summonVfxCb->summonCenter[1] = std::max(0.05f, std::min(0.95f, 1.f - centerNormY));
+	S.summonVfxCb->summonCenter[2] = std::max(0.f, std::min(1.f, burstFlash));
+	S.summonVfxCb->summonCenter[3] = std::max(0.f, std::min(1.f, dimAlpha));
+
+	S.summonVfxCb->summonColor[0] = (float)tint.getRed() / 255.f;
+	S.summonVfxCb->summonColor[1] = (float)tint.getGreen() / 255.f;
+	S.summonVfxCb->summonColor[2] = (float)tint.getBlue() / 255.f;
+	S.summonVfxCb->summonColor[3] = 1.0f;
+
+	DrawNDCFullscreenQuad(driver, S.summonVfxMat, EnsureDummyBlackTexture(driver));
 	driver->setMaterial(irr::video::IdentityMaterial);
 	return true;
 }

@@ -6,9 +6,13 @@ Registro vivo de bugs, tareas y mejoras pendientes del proyecto. Al completar ca
 *(Sin bloqueantes activos)*
 
 ## Infraestructura y desarrollo
-- [ ] **Des-rastrear `.DS_Store` de la raíz:** Ya está en `.gitignore` y `codigo/.gitignore`; pendiente que el usuario ejecute `git rm --cached .DS_Store` localmente al hacer commit.
+*(Sin pendientes bloqueantes; `.DS_Store` ya fue des-rastreado)*
 
 ## Modernización Gráfica y UI (GPU) — Siguientes etapas
+- [ ] **Etapa 13B — VFX 3D/GPU de Activaciones, Cadenas y Negaciones:** Sellos 3D por tipo, enlaces luminosos de cadena (`Chain Link`) en tablero y ruptura carmesí al negar.
+- [ ] **Etapa 13C — Portales 3D de Cementerio/Destierro, banners de Turno/Fase y remate de 0 LP:** Portales espirales en perspectiva sobre GY/Banish, auras Boss, banners limpios de Turno/Battle Phase y remate visual a `0 LP`.
+- [ ] **Modales de duelo restantes:** Marco de `wCardSelect`/`wCardDisplay`, `wPosSelect`, `wFTSelect`, `wMessage` y anuncios `wAN*` + `Badge` de pilas.
+- [ ] **Repeticiones y Puzzles (`wReplay` + `wSinglePlay`):** Modernizar el gestor de repeticiones y modo individual.
 - [ ] **Camino post-OpenGL:** Decidir entre Irrlicht + ANGLE (`EDT_OGLES2` → Metal en macOS / D3D11 en Windows) o migración progresiva hacia `SDL3 (SDL_GPU)`.
 
 ## Descartados / Cerrados por decisión del usuario
@@ -17,6 +21,24 @@ Registro vivo de bugs, tareas y mejoras pendientes del proyecto. Al completar ca
 - [x] **Soporte IA offline (WindBot / Mono) en macOS:** Descartado — no se usará Mono ni juego local contra WindBot.
 
 ## Completado
+- [x] **Etapa 13A — VFX 3D/GPU de Invocaciones Extra Deck y Boss (`fino_shaders{,_glsl}.h`, `fino_shaders.cpp`, `fino_fx.cpp`):**
+  - Nuevo shader GPU `summon_vfx` (GLSL 1.20 / GLES2 1.00) con efectos procedurales propios por mecánica: Fusión (vórtice violeta/cian), Sincro (3 anillos esmeralda 3D + pilar estelar), Xyz (galaxia cósmica + anillos dorados Overlay), Link (matriz hexagonal cian + 8 ejes radiales), Ritual (sello rúnico azul zafiro + llamas místicas) y Boss/Sacrificio (rayos imperiales dorados).
+  - Carta Boss renderizada en 3D real con foil holográfico GPU (`DibujarCarta3D`), portal 3D en la casilla destino + anillos expansivos 3D sobre el tablero, cámara dinámica de impacto en `Before3D`, inclusión de todos los monstruos Ritual y franja bilingüe teñida por mecánica.
+- [x] **Etapa 12B — Pack de SFX táctiles de duelo y UI estilo Master Duel (`sound/fino/ultra/`, `fino_anim2.cpp`, `fino_fx.h/.cpp`, `fino_{menus,selector,deck,home,settings,quick_settings}.cpp`, `fino_anim.cpp`, `event_handler.cpp`, `deck_con.cpp`, `game_config.inl`, `scripts/release_mac.sh`):**
+  - 16 archivos SFX CC0 1.0 descargados de packs oficiales de estudio de Kenney (*Interface Sounds*, *Casino Audio*, *RPG Audio*, *Impact Sounds*), recortados a `0 ms` de latencia inicial y balanceados en ganancia para convivir con `sound/fino/momentos/`, con `CREDITS.txt`.
+  - Helper `SonidoUltra(clave, cooldownMs)` con debounce por clave, rotación de variantes sin repetición inmediata e interruptor persistido `ultra_ui_sfx` en **Ajustes → Audio**.
+  - Integrado en roce de cartas (mano, campo, selector 3D, Deck Builder), apertura/hover/selección del menú de acciones, alerta cristalina de reacciones/cadenas (`wQuery`/`wOptions`), selección de objetivos/tributos/zonas, whoosh e impacto sincronizados en ataques 3D, switches de Ajustes y acciones del Editor de Mazos.
+- [x] **Importador nativo de mazos en el Deck Builder (`fino/ui/fino_deck.cpp`, `osx_menu.h/.mm`, `game.cpp`):**
+  - Botón directo `Importar` / `Import` en la barra superior del Deck Builder (con tooltip Glassmorphism bilingüe) que abre el buscador de archivos nativo del sistema (`NSOpenPanel` en macOS, `GetOpenFileNameW` en Windows) filtrado a `.ydk` y `.ydke` con selección múltiple, guarda cada mazo automáticamente en `./deck/` (renombrando como `Nombre (2)` si ya existe), recarga el selector de mazos y abre el mazo importado en el editor.
+- [x] **Etapa 12A — Animación 3D cinematográfica de Ataque y Recibir Ataque estilo Master Duel (`fino/fino_fx.h`, `fino/fino_fx.cpp`, `fino/duel/fino_inspeccion.cpp`, `drawing.cpp`):**
+  - Cámara dinámica 3D de combate (zoom, ángulo bajo, seguimiento y retroceso en ataques directos sincronizados en el mismo frame en `Before3D`), retículo 3D contrarrotando en el tablero + rayo láser (sin flecha amarilla plana ni pausa inicial de 400 ms), levantamiento alto + *bank* lateral 3D + arco curvo de embestida con 3 fantasmas 3D translúcidos (`AtaqueFantasmaTransform`), hit-stop de 75 ms, anillo expansivo 3D en el tablero, tajo diagonal gigante (doble cruz en `2500+` ATK/directo), chispas direccionales, shockwave GPU, lanzamiento 3D contundente de la carta defensora y embestida del rival hacia cámara + viñeta carmesí en ataques directos.
+- [x] **Etapa 11 — Lobby / Sala de Espera (`wHostPrepare`) + Modal de Contraseña (`wRoomPassword`) (`fino/ui/fino_lobby.cpp`, `fino_fx.h`, `game.cpp`, `menu_handler.cpp`, `drawing.cpp`, `event_handler.cpp`):**
+  - Nueva sala de espera moderna en 2 columnas (`EN/ES`) ocultando `wHostPrepare`/`L`/`R`/`wChat` legacy: barra superior limpia (`← Salir`, modo/Bo3, espectadores, cambio de rol y Ajustes), equipos `Team 1 vs Team 2` con avatar, estado `Listo`/`Pendiente`, expulsión para anfitrión y cambio de puesto en Tag/Relay, selector de mazo con filtrado instantáneo escribiendo y scroll, botones `¡Listo!` / `Iniciar Duelo`, panel de Reglas de Sala (incluyendo prohibiciones y reglas custom) y Chat de Sala integrado (`CTOS_CHAT`, Unicode, `Ctrl+V`).
+  - Nuevo modal Glassmorphism para `wRoomPassword` con contraseña enmascarada, botón `Ver/Ocultar`, `Enter` para entrar y `Esc` para cancelar.
+- [x] **Etapa 10.6 — Limpieza visual (daño flotante + menú de acciones de carta) y script `scripts/release_mac.sh` (`fino/fino_fx.cpp`, `fino/ui/fino_menus.cpp`, `scripts/release_mac.sh`):**
+  - Eliminada la cápsula de fondo en el texto flotante de daño/curación (`DrawLP()`), dejando número grande con doble sombra y halo sutil directo en pantalla.
+  - Eliminada la bandeja externa Glassmorphism y las pastillas de etiqueta del menú al tocar una carta (`wCmdMenu`), dejando únicamente los botones flotantes limpios con texto sombreado debajo.
+  - Creado `scripts/release_mac.sh` para compilar, sanitizar `system.conf`, limpiar datos personales, firmar `EDOPro.app` y empaquetar un `.zip` + `.sha256` listo para distribuir en `releases/`.
 - [x] **Etapa 10.5 — Retoque de Barras de Vida (LP) + fix de tooltips heredados (`fino/fino_fx.cpp`, `event_handler.cpp`):**
   - Eliminados los hitboxes heredados de las barras legacy de EDOPro en el centro superior (`event_handler.cpp`), erradicando los tooltips fantasma de nombres de jugadores.
   - Refinadas las placas de LP en duelo con geometría obsidian redondeada (`PillSDF`), barra de salud con estela retardada de daño y pulso crítico `≤ 25%`, destellos suaves al recibir daño o curarse, recorte limpio de nombres largos, micro-badge `FX N` para efectos persistentes, cápsula de contraste en deltas flotantes y localización bilingüe `TURN/TURNO` y `WAITING/ESPERANDO`.

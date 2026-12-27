@@ -1,6 +1,7 @@
 #ifndef EDOPRO_OSX_MENU_H
 #define EDOPRO_OSX_MENU_H
 #include <string>
+#include <vector>
 
 void EDOPRO_SetupMenuBar(void (*callback)(void));
 void EDOPRO_ToggleFullScreen();
@@ -18,5 +19,7 @@ void EDOPRO_InstallScrollHook();
 void EDOPRO_ConsumeHorizontalScroll(float& preciseDelta, float& discreteDelta);
 bool EDOPRO_LastScrollWasHorizontal();
 bool EDOPRO_LastScrollWasPrecise();
+// Selector nativo de macOS (NSOpenPanel) filtrado para mazos de EDOPro (.ydk / .ydke)
+std::vector<std::string> EDOPRO_OpenDeckFilesDialog(const char* titleUtf8, const char* messageUtf8, const char* promptUtf8);
 
 #endif /* EDOPRO_OSX_MENU_H */

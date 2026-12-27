@@ -132,6 +132,19 @@ bool DrawDuelBackground(
 	float turnBlend,
 	float battlePulse);
 
+// Dibuja el fondo VFX GPU de Invocacion Extra Deck / Boss (Etapa 13A):
+// kind: 0=Boss/Sacrificio (Oro), 1=Fusion, 2=Sincro, 3=Xyz, 4=Link, 5=Ritual.
+bool DrawSummonBackdrop(
+	irr::video::IVideoDriver* driver,
+	int kind,
+	float timeSec,
+	float centerNormX,
+	float centerNormY,
+	float masterAlpha,
+	float burstFlash,
+	float dimAlpha,
+	irr::video::SColor tint);
+
 } // namespace shaders
 } // namespace fino
 } // namespace ygo

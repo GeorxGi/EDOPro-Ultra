@@ -246,3 +246,58 @@ bool EDOPRO_LastScrollWasPrecise() {
 	std::lock_guard<std::mutex> lock(g_scrollMutex);
 	return g_lastScrollPrecise;
 }
+
+@interface EdoproDeckPanelDelegate : NSObject<NSOpenSavePanelDelegate>
+@end
+
+@implementation EdoproDeckPanelDelegate
+-(BOOL)panel:(id)sender shouldEnableURL:(NSURL*)url {
+	(void)sender;
+	if(!url || ![url isFileURL])
+		return NO;
+	NSURL* resolved = [url URLByResolvingSymlinksInPath];
+	NSURL* target = resolved ? resolved : url;
+	NSNumber* isDir = nil;
+	NSNumber* isPkg = nil;
+	[target getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+	[target getResourceValue:&isPkg forKey:NSURLIsPackageKey error:nil];
+	if([isDir boolValue] && ![isPkg boolValue])
+		return YES;
+	NSString* ext = [[target pathExtension] lowercaseString];
+	return ([ext isEqualToString:@"ydk"] || [ext isEqualToString:@"ydke"]);
+}
+@end
+
+std::vector<std::string> EDOPRO_OpenDeckFilesDialog(const char* titleUtf8, const char* messageUtf8, const char* promptUtf8) {
+	std::vector<std::string> result;
+	@autoreleasepool {
+		NSWindow* prevWin = [NSApp keyWindow] ? [NSApp keyWindow] : [NSApp mainWindow];
+		NSOpenPanel* panel = [NSOpenPanel openPanel];
+		EdoproDeckPanelDelegate* delegate = [[[EdoproDeckPanelDelegate alloc] init] autorelease];
+		[panel setDelegate:delegate];
+		if(titleUtf8 && titleUtf8[0])
+			[panel setTitle:[NSString stringWithUTF8String:titleUtf8]];
+		if(messageUtf8 && messageUtf8[0])
+			[panel setMessage:[NSString stringWithUTF8String:messageUtf8]];
+		if(promptUtf8 && promptUtf8[0])
+			[panel setPrompt:[NSString stringWithUTF8String:promptUtf8]];
+		[panel setCanChooseFiles:YES];
+		[panel setCanChooseDirectories:NO];
+		[panel setAllowsMultipleSelection:YES];
+		[panel setResolvesAliases:YES];
+		[panel setTreatsFilePackagesAsDirectories:NO];
+
+		const NSModalResponse resp = [panel runModal];
+		[panel setDelegate:nil];
+		if(resp == NSModalResponseOK) {
+			for(NSURL* url in [panel URLs]) {
+				NSString* path = [url path];
+				if(path && [path length] > 0)
+					result.emplace_back([path UTF8String]);
+			}
+		}
+		if(prevWin)
+			[prevWin makeKeyAndOrderFront:nil];
+	}
+	return result;
+}

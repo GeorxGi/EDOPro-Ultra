@@ -637,6 +637,7 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 			case BUTTON_CARD_4: {
 				if(mainGame->dInfo.isReplay)
 					break;
+				fino::SonidoUltra("action_select", 45.f);
 				mainGame->stCardListTip->setVisible(false);
 				switch(mainGame->dInfo.curMsg) {
 				case MSG_SELECT_IDLECMD:
@@ -1380,9 +1381,11 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 					if (flag & selected_field) {
 						selected_field &= ~flag;
 						select_min++;
+						fino::SonidoUltra("ui_cancel", 45.f);
 					} else {
 						selected_field |= flag;
 						select_min--;
+						fino::SonidoUltra("card_place", 45.f);
 						if (select_min == 0) {
 							uint8_t respbuf[80];
 							int filter = 1;
@@ -1439,9 +1442,11 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 					clicked_card->is_selected = false;
 					auto it = std::find(selected_cards.begin(), selected_cards.end(), clicked_card);
 					selected_cards.erase(it);
+					fino::SonidoUltra("ui_cancel", 45.f);
 				} else {
 					clicked_card->is_selected = true;
 					selected_cards.push_back(clicked_card);
+					fino::SonidoUltra("action_select", 45.f);
 				}
 				uint32_t min = static_cast<uint32_t>(selected_cards.size()), max = 0;
 				if (mainGame->dInfo.curMsg == MSG_SELECT_CARD) {
@@ -1477,8 +1482,10 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 					break;
 				if (clicked_card->is_selected) {
 					clicked_card->is_selected = false;
+					fino::SonidoUltra("ui_cancel", 45.f);
 				} else {
 					clicked_card->is_selected = true;
+					fino::SonidoUltra("action_select", 45.f);
 				}
 				selected_cards.push_back(clicked_card);
 				if (selected_cards.size() > 0) {
@@ -1491,6 +1498,7 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 			case MSG_SELECT_COUNTER: {
 				if (!clicked_card || !clicked_card->is_selectable)
 					break;
+				fino::SonidoUltra("action_select", 45.f);
 				clicked_card->opParam--;
 				if ((clicked_card->opParam & 0xffff) == 0)
 					clicked_card->is_selectable = false;
@@ -1515,8 +1523,11 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 					clicked_card->is_selected = false;
 					auto it = std::find(selected_cards.begin(), selected_cards.end(), clicked_card);
 					selected_cards.erase(it);
-				} else
+					fino::SonidoUltra("ui_cancel", 45.f);
+				} else {
 					selected_cards.push_back(clicked_card);
+					fino::SonidoUltra("action_select", 45.f);
+				}
 				ShowSelectSum();
 				break;
 			}
@@ -1672,6 +1683,8 @@ bool ClientField::OnEvent(const irr::SEvent& event) {
 						else
 							mainGame->ClearCardInfo(mcard->controler);
 					}
+					if(!mainGame->wCmdMenu->isVisible())
+						fino::SonidoUltra("card_hover", 55.f);
 				}
 				hovered_card = mcard;
 			}
@@ -1838,6 +1851,7 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 			auto* cur = mainGame->device ? mainGame->device->getCursorControl() : nullptr;
 			auto* el = event.GUIEvent.Caller;
 			const bool overlayBloq = fino::IsSettingsOpen() || fino::IsFileSaveOpen() || fino::IsMainMenuActive() ||
+									 fino::IsLobbyActive() || fino::IsRoomPasswordOpen() ||
 									 mainGame->is_building || (mainGame->wRoomListPlaceholder && mainGame->wRoomListPlaceholder->isVisible());
 			const bool onScreen = el && el->getAbsolutePosition().UpperLeftCorner.X > -5000;
 			if (!overlayBloq && onScreen && el->getType() == irr::gui::EGUIET_EDIT_BOX && el->isEnabled() && IsTrulyVisible(el)) {
@@ -2307,6 +2321,7 @@ bool ClientField::OnCommonEvent(const irr::SEvent& event, bool& stopPropagation)
 			auto* cur = mainGame->device ? mainGame->device->getCursorControl() : nullptr;
 			auto* el = mainGame->env->getRootGUIElement()->getElementFromPoint({ event.MouseInput.X, event.MouseInput.Y });
 			const bool overlayBloq = fino::IsSettingsOpen() || fino::IsFileSaveOpen() || fino::IsMainMenuActive() ||
+									 fino::IsLobbyActive() || fino::IsRoomPasswordOpen() ||
 									 mainGame->is_building || (mainGame->wRoomListPlaceholder && mainGame->wRoomListPlaceholder->isVisible());
 			const bool onScreen = el && el->getAbsolutePosition().UpperLeftCorner.X > -5000;
 			const bool onEdit = !overlayBloq && onScreen && el->getType() == irr::gui::EGUIET_EDIT_BOX && el->isEnabled() && IsTrulyVisible(el);

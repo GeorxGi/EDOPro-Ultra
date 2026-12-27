@@ -120,6 +120,7 @@ OPTION(int, ultra_foil_intensity, 100)
 OPTION(bool, ultra_glass_blur, true)
 OPTION(bool, ultra_card_keywords, true)
 OPTION(bool, ultra_duel_vfx, true)
+OPTION(bool, ultra_ui_sfx, true)
 #if EDOPRO_ANDROID
 OPTION(bool, native_keyboard, false)
 OPTION(bool, native_mouse, false)

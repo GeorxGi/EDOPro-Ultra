@@ -2212,25 +2212,27 @@ bool Game::MainLoop() {
 		int fpsCounterWidth = fpsCounter->getTextWidth() / (dpi_scale * window_scale.X) + 20; // corner may be curved
 #endif
 		if (is_building || is_siding) {
-			fpsCounter->setRelativePosition(Resize(524, 13, 612, 33));
+			fpsCounter->setRelativePosition(Resize(472, 13, 548, 33));
 		} else if (wRoomListPlaceholder->isVisible()) {
 			fpsCounter->setRelativePosition(Resize(408, 14, 520, 34));
-		} else if (wChat->isVisible()) { // Move it above the chat box
+		} else if (wChat->isVisible() && !fino::IsLobbyActive()) { // Move it above the chat box
 			fpsCounter->setRelativePosition(Resize(1020 - fpsCounterWidth, 595, 1020, 615));
 		} else { // bottom right of window with a little padding
 			fpsCounter->setRelativePosition(Resize(1024 - fpsCounterWidth, 620, 1024, 640));
 		}
-		wBtnSettings->setVisible(!(is_building || is_siding || dInfo.isInDuel || open_file || wRoomListPlaceholder->isVisible() || fino::IsMainMenuActive()));
+		wBtnSettings->setVisible(!(is_building || is_siding || dInfo.isInDuel || open_file || wRoomListPlaceholder->isVisible() || fino::IsMainMenuActive() || fino::IsLobbyActive()));
 		EnableMaterial2D(true);
 		fino::DrawMainMenu();
 		fino::DrawPanel();
 		fino::DrawServerBrowser();
+		fino::DrawLobby();
 		fino::PrepareSettingsWindow();
 		fino::PrepareFileSaveModal();
 		DrawGUI();
 		DrawSpec();
 		fino::DrawHUD();
 		fino::Draw2D();
+		fino::DrawLobbyOverlay();
 		fino::DrawFileSaveModal();
 		fino::DrawSettingsModal();
 		fino::DevTick();
@@ -2238,6 +2240,7 @@ bool Game::MainLoop() {
 		{
 			bool wantIBeam = false;
 			const bool overlayBloq = fino::IsSettingsOpen() || fino::IsFileSaveOpen() || fino::IsMainMenuActive() ||
+									 fino::IsLobbyActive() || fino::IsRoomPasswordOpen() ||
 									 is_building || (wRoomListPlaceholder && wRoomListPlaceholder->isVisible());
 			if(!overlayBloq && device && env) {
 				const auto mp = device->getCursorControl()->getPosition();

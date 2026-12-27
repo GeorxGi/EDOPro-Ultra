@@ -262,14 +262,18 @@ bool EventoAjustesDuelo(const irr::SEvent& ev) {
 	// Irrlicht emite PRESSED_DOWN y ademas DOUBLE_CLICK en el segundo clic rapido: solo cuenta PRESSED_DOWN
 	if(ev.MouseInput.Event == irr::EMIE_LMOUSE_PRESSED_DOWN) {
 		if(QS.close_rect.isPointInside(p)) {
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 			CerrarAjustesDuelo();
 			return true;
 		}
 		for(const auto& h : QS.hits) {
 			if(!h.r.isPointInside(p))
 				continue;
-			SonidoMomento("boton_raton");
+			if(h.kind == 0) {
+				if(!SonidoUltra("ui_toggle", 45.f)) SonidoMomento("boton_raton");
+			} else {
+				if(!SonidoUltra("action_select", 45.f)) SonidoMomento("boton_raton");
+			}
 			if(h.kind == 0 && h.chk)
 				GUIUtils::SetCheckbox(g->device, h.chk, !h.chk->isChecked());
 			else if(h.kind == 1 && h.scr) {

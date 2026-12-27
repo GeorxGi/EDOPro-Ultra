@@ -738,6 +738,211 @@ void main() {
 }
 )GLSL";
 
+// ============================================================================
+// 5) SHADER GPU DE INVOCACIONES EXTRA DECK / BOSS (Etapa 13A):
+//    - summon_vfx: fondos procedurales por mecanica en 1 pasada GPU
+//      0 = Boss/Sacrificio (Oro imperial), 1 = Fusion (Vortice violeta),
+//      2 = Sincro (Anillos esmeralda + haz estelar), 3 = Xyz (Galaxia + aros overlay),
+//      4 = Link (Circuito hexagonal cian), 5 = Ritual (Sello runico zafiro)
+// ============================================================================
+
+inline constexpr const char* kSummonVfxFragBody = R"GLSL(
+// x = timeSec, y = aspect, z = kind (0..5), w = masterAlpha
+uniform vec4 uSummonParams;
+// x = centerU (0..1), y = centerV (0..1, GL abajo=0), z = burstFlash (0..1), w = dimAlpha (0..1)
+uniform vec4 uSummonCenter;
+// rgb = tinte principal de la mecanica, a = intensidad de energia
+uniform vec4 uSummonColor;
+
+varying vec2 vUV;
+
+float svHash(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + vec2(45.32, 45.32));
+	return fract(p.x * p.y);
+}
+
+vec2 svRot(vec2 p, float a) {
+	float c = cos(a);
+	float s = sin(a);
+	return vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float svHexDist(vec2 p) {
+	p = abs(p);
+	return max(dot(p, normalize(vec2(1.0, 1.7320508))), p.x);
+}
+
+vec4 svHexCoords(vec2 uv) {
+	vec2 r = vec2(1.0, 1.7320508);
+	vec2 h = r * 0.5;
+	vec2 a = mod(uv, r) - h;
+	vec2 b = mod(uv - h, r) - h;
+	vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+	return vec4(gv.x, gv.y, uv.x - gv.x, uv.y - gv.y);
+}
+
+float svStars(vec2 p, float t, float scale) {
+	vec2 q = p * scale;
+	vec2 id = floor(q);
+	vec2 gv = fract(q) - vec2(0.5, 0.5);
+	float r1 = svHash(id);
+	float r2 = svHash(id + vec2(19.7, 7.3));
+	vec2 off = vec2(r1 - 0.5, r2 - 0.5) * 0.65;
+	float d = length(gv - off);
+	float sz = mix(0.025, 0.085, r1 * r1);
+	float tw = 0.50 + 0.50 * sin(t * (2.2 + r1 * 3.5) + r2 * 6.28318);
+	return (smoothstep(sz * 3.0, 0.0, d) * 0.45 + smoothstep(sz, 0.0, d)) * tw * step(0.58, r1);
+}
+
+float svPolygonRing(vec2 p, float sides, float radius, float thickness) {
+	float a = atan(p.y, p.x);
+	float seg = 6.2831853 / sides;
+	float d = cos(floor(0.5 + a / seg) * seg - a) * length(p);
+	return exp(-abs(d - radius) / max(thickness, 0.002));
+}
+
+void main() {
+	float t = uSummonParams.x;
+	float aspect = max(uSummonParams.y, 0.5);
+	float kind = uSummonParams.z;
+	float masterA = clamp(uSummonParams.w, 0.0, 1.0);
+	float burst = clamp(uSummonCenter.z, 0.0, 1.0);
+	float dimA = clamp(uSummonCenter.w, 0.0, 1.0);
+
+	vec2 p = (vUV - uSummonCenter.xy) * vec2(aspect, 1.0);
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+
+	vec3 tint = uSummonColor.rgb;
+	vec3 fx = vec3(0.0, 0.0, 0.0);
+
+	if(kind > 0.5 && kind < 1.5) {
+		// 1) FUSION: doble vortice espiral purpura/magenta y cian convergiendo al centro
+		float logR = log(r + 0.045);
+		float s1 = sin(ang * 3.0 - logR * 10.5 + t * 5.8);
+		float s2 = sin(ang * 5.0 - logR * 7.2 + t * 3.9 + 1.4);
+		float s3 = cos(ang * 2.0 + logR * 6.0 - t * 4.4);
+		float armA = smoothstep(0.15, 0.98, s1) * exp(-r * 1.35);
+		float armB = smoothstep(0.25, 0.98, s2) * exp(-r * 1.65);
+		float rim = exp(-abs(r - (0.38 + 0.025 * sin(t * 5.0 + ang * 3.0))) * 18.0);
+		float core = exp(-r * 4.2);
+		vec3 colViolet = vec3(0.76, 0.24, 1.00);
+		vec3 colCyan = vec3(0.24, 0.84, 1.00);
+		vec3 colMag = vec3(1.00, 0.34, 0.82);
+		fx += colViolet * armA * 0.92;
+		fx += mix(colCyan, colMag, s3 * 0.5 + 0.5) * armB * 0.72;
+		fx += mix(colViolet, vec3(1.0, 0.90, 1.0), 0.45) * rim * 0.65;
+		fx += vec3(1.0, 0.88, 1.0) * core * 0.70;
+	} else if(kind >= 1.5 && kind < 2.5) {
+		// 2) SINCRO: anillos esmeralda inclinados en 3D + pilar ascendente estelar
+		vec3 colEme = vec3(0.24, 0.96, 0.62);
+		vec3 colMint = vec3(0.72, 1.00, 0.90);
+		float beam = exp(-abs(p.x) * 7.8) * (0.65 + 0.35 * sin(p.y * 14.0 - t * 14.0));
+		float beamWide = exp(-abs(p.x) * 2.6) * 0.28;
+		fx += mix(colEme, colMint, 0.55) * (beam * 0.62 + beamWide);
+		for(int i = 0; i < 3; ++i) {
+			float fi = float(i);
+			float rotA = 0.24 - fi * 0.14 + sin(t * 1.6 + fi * 2.1) * 0.06;
+			vec2 rp = svRot(p - vec2(0.0, (fi - 1.0) * 0.10), rotA);
+			vec2 ep = vec2(rp.x, rp.y * 3.1);
+			float rad = 0.34 + fi * 0.11 + 0.015 * sin(t * 4.5 + fi);
+			float dRing = abs(length(ep) - rad);
+			float ring = exp(-dRing * 52.0);
+			float ringHalo = exp(-dRing * 12.0) * 0.32;
+			fx += mix(colEme, vec3(1.0, 1.0, 1.0), ring * 0.65) * (ring * 0.95 + ringHalo);
+		}
+		float starCross = exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 2.8) + exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 2.8);
+		fx += vec3(0.92, 1.00, 0.96) * starCross * 0.55;
+		fx += colMint * svStars(p - vec2(0.0, t * 0.35), t, 7.5) * 0.85;
+	} else if(kind >= 2.5 && kind < 3.5) {
+		// 3) XYZ: galaxia cosmica profunda + anillos dorados Overlay orbitando en 3D
+		vec3 colVoid = vec3(0.28, 0.16, 0.72);
+		vec3 colGold = vec3(1.00, 0.80, 0.26);
+		float swirl = sin(ang * 2.0 + r * 11.0 - t * 4.2);
+		float swirl2 = cos(ang * 4.0 + r * 7.5 - t * 2.9);
+		float nebula = (smoothstep(-0.2, 1.0, swirl) * 0.65 + smoothstep(0.0, 1.0, swirl2) * 0.35) * exp(-r * 1.45);
+		float bhEdge = exp(-abs(r - 0.24) * 16.0);
+		fx += colVoid * nebula * 0.85;
+		fx += mix(vec3(0.50, 0.36, 1.00), colGold, 0.45) * bhEdge * 0.55;
+		vec2 o1 = svRot(p, 0.52 + t * 0.35);
+		float dO1 = abs(length(vec2(o1.x, o1.y * 2.7)) - 0.46);
+		vec2 o2 = svRot(p, -0.58 - t * 0.28);
+		float dO2 = abs(length(vec2(o2.x, o2.y * 2.5)) - 0.40);
+		float orb = exp(-dO1 * 42.0) + exp(-dO2 * 42.0);
+		float orbGlow = (exp(-dO1 * 11.0) + exp(-dO2 * 11.0)) * 0.30;
+		fx += mix(colGold, vec3(1.0, 0.96, 0.82), clamp(orb, 0.0, 1.0) * 0.55) * (orb * 0.92 + orbGlow);
+		fx += mix(vec3(0.76, 0.84, 1.0), colGold, 0.4) * svStars(svRot(p, t * 0.08), t, 8.5) * 0.95;
+	} else if(kind >= 3.5 && kind < 4.5) {
+		// 4) LINK: circuito hexagonal electrico cian + 8 canales radiales de flechas Link
+		vec3 colCyan = vec3(0.14, 0.74, 1.00);
+		vec3 colBlue = vec3(0.22, 0.42, 1.00);
+		vec4 hc = svHexCoords(p * 6.5 + vec2(0.0, -t * 0.22));
+		float hd = svHexDist(hc.xy);
+		float hexLine = smoothstep(0.44, 0.492, hd);
+		float wave = smoothstep(0.18, 0.0, abs(r - fract(t * 0.72) * 1.15));
+		float hexMask = exp(-r * 1.25) * (0.45 + 1.15 * wave);
+		fx += mix(colBlue, colCyan, 0.65) * hexLine * hexMask * 0.72;
+		// 8 ejes de flechas Link + anillo de circuito
+		float lc = abs(cos(ang * 4.0));
+		float lc2 = lc * lc;
+		float lc4 = lc2 * lc2;
+		float lc8 = lc4 * lc4;
+		float lane = lc8 * lc8 * lc2;
+		float pulse = 0.5 + 0.5 * sin(r * 18.0 - t * 11.0);
+		float circRing = exp(-abs(r - 0.42) * 34.0) + exp(-abs(r - 0.34) * 28.0) * 0.55;
+		fx += mix(colCyan, vec3(0.86, 0.98, 1.0), 0.35) * (lane * exp(-r * 1.5) * (0.45 + 0.55 * pulse) * 0.75 + circRing * 0.80);
+		fx += vec3(0.75, 0.95, 1.0) * exp(-r * 4.0) * 0.52;
+	} else if(kind >= 4.5) {
+		// 5) RITUAL: sello magico runico doble rotando en azul zafiro + llamas misticas
+		vec3 colSapph = vec3(0.24, 0.58, 1.00);
+		vec3 colIce = vec3(0.68, 0.88, 1.00);
+		float cOuter = exp(-abs(r - 0.46) * 38.0) + exp(-abs(r - 0.39) * 32.0) * 0.75;
+		float cInner = exp(-abs(r - 0.27) * 30.0) * 0.65;
+		float tri1 = svPolygonRing(svRot(p, t * 0.75), 3.0, 0.24, 0.014);
+		float tri2 = svPolygonRing(svRot(p, -t * 0.75 + 1.04719), 3.0, 0.24, 0.014);
+		float runes = smoothstep(0.35, 0.85, sin(ang * 18.0 + t * 2.4)) * exp(-abs(r - 0.425) * 44.0);
+		float flame = exp(-abs(p.x) * 4.2) * (0.45 + 0.55 * sin(p.x * 16.0 + p.y * 8.0 - t * 9.0)) * smoothstep(-0.65, 0.45, p.y);
+		fx += mix(colSapph, colIce, 0.45) * (cOuter * 0.85 + cInner * 0.60 + (tri1 + tri2) * 0.65 + runes * 0.75);
+		fx += colSapph * max(0.0, flame) * 0.32;
+		fx += colIce * exp(-r * 3.8) * 0.55;
+	} else {
+		// 0) BOSS / SACRIFICIO / NIVEL 7+: rayos imperiales dorados + halo solar
+		vec3 colGold = vec3(1.00, 0.76, 0.24);
+		vec3 colWarm = vec3(1.00, 0.94, 0.72);
+		float r1c = abs(cos(ang * 6.0 + t * 0.65));
+		float r1c2 = r1c * r1c;
+		float rays1 = r1c2 * r1c2 * r1c2;
+		float r2c = abs(cos(ang * 9.0 - t * 0.42 + 0.4));
+		float r2c2 = r2c * r2c;
+		float r2c4 = r2c2 * r2c2;
+		float rays2 = r2c4 * r2c4 * r2c2;
+		float halo = exp(-abs(r - 0.38) * 20.0) + exp(-abs(r - 0.48) * 14.0) * 0.45;
+		fx += colGold * (rays1 * 0.52 + rays2 * 0.38) * exp(-r * 1.15);
+		fx += mix(colGold, colWarm, 0.50) * halo * 0.68;
+		fx += colWarm * exp(-r * 3.6) * 0.60;
+		fx += colWarm * svStars(p - vec2(0.0, t * 0.24), t, 7.0) * 0.65;
+	}
+
+	// Destello inicial al revelarse la carta Boss
+	float flashCore = exp(-r * 2.6) * burst;
+	fx += mix(tint, vec3(1.0, 0.98, 0.94), 0.68) * flashCore * 1.25;
+
+	// Fondo atmosferico oscuro con vineta teñida de la mecanica
+	float vig = smoothstep(0.18, 1.18, r);
+	vec3 bgTint = mix(vec3(0.015, 0.020, 0.042), tint * 0.14, 0.42);
+	float bgAlpha = dimA * mix(0.56, 0.88, vig);
+	float fxEnergy = clamp(max(fx.r, max(fx.g, fx.b)), 0.0, 1.0);
+	float outAlpha = clamp(max(bgAlpha, fxEnergy * 0.92), 0.0, 0.96) * masterA;
+
+	vec3 finalRGB = bgTint * bgAlpha + fx * (0.95 * uSummonColor.a);
+	finalRGB = finalRGB / max(outAlpha / max(masterA, 0.001), 0.18);
+	finalRGB = clamp(finalRGB, vec3(0.0, 0.0, 0.0), vec3(1.35, 1.35, 1.35));
+
+	gl_FragColor = vec4(finalRGB, outAlpha);
+}
+)GLSL";
+
 } // namespace glsl
 } // namespace shaders
 } // namespace fino

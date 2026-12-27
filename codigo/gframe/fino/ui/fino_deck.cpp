@@ -1,4 +1,13 @@
 #include "../fino_internal.h"
+#include "file_stream.h"
+#if EDOPRO_MACOS
+#include "osx_menu.h"
+#elif defined(_WIN32)
+#include <commdlg.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "comdlg32.lib")
+#endif
+#endif
 
 namespace ygo {
 namespace fino {
@@ -387,26 +396,27 @@ void ConstruirBotonesDeck() {
 
 	// --- 1. Barra Superior (y: 0..46) ---
 	if(!g->is_siding) {
-		DC.botones.push_back({ g->Resize(10, 8, 96, 38), Tr(L"← Back", L"← Volver"), 0, 1, oro, false, false });
+		DC.botones.push_back({ g->Resize(10, 8, 92, 38), Tr(L"← Back", L"← Volver"), 0, 1, oro, false, false });
 
 		std::wstring deckName = Tr(L"No Deck", L"Sin mazo");
 		if(g->cbDBDecks && g->cbDBDecks->getSelected() >= 0) {
 			const wchar_t* s = g->cbDBDecks->getItem(g->cbDBDecks->getSelected());
 			if(s && s[0]) deckName = s;
 		}
-		DC.botones.push_back({ g->Resize(106, 8, 326, 38), deckName + L"  ▾", 0, 2, oro, false, DC.popup == DP_DECKS });
+		DC.botones.push_back({ g->Resize(100, 8, 294, 38), deckName + L"  ▾", 0, 2, oro, false, DC.popup == DP_DECKS });
 
 		std::wstring lfName = L"Banlist";
 		if(g->cbDBLFList && g->cbDBLFList->getSelected() >= 0) {
 			const wchar_t* s = g->cbDBLFList->getItem(g->cbDBLFList->getSelected());
 			if(s && s[0]) lfName = s;
 		}
-		DC.botones.push_back({ g->Resize(334, 8, 514, 38), lfName + L"  ▾", 0, 3, slate, false, DC.popup == DP_BANLIST });
+		DC.botones.push_back({ g->Resize(302, 8, 466, 38), lfName + L"  ▾", 0, 3, slate, false, DC.popup == DP_BANLIST });
 
-		DC.botones.push_back({ g->Resize(622, 8, 690, 38), Tr(L"Sort", L"Ordenar"), 0, 4, slate, false, false });
-		DC.botones.push_back({ g->Resize(696, 8, 764, 38), Tr(L"Shuffle", L"Mezclar"), 0, 5, slate, false, false });
-		DC.botones.push_back({ g->Resize(770, 8, 842, 38), Tr(L"Test", L"Probar"), 0, 6, indigo, false, false });
-		DC.botones.push_back({ g->Resize(848, 8, 938, 38), Tr(L"Save", L"Guardar"), 0, 7, oro, true, false });
+		DC.botones.push_back({ g->Resize(554, 8, 620, 38), Tr(L"Sort", L"Ordenar"), 0, 4, slate, false, false });
+		DC.botones.push_back({ g->Resize(626, 8, 692, 38), Tr(L"Shuffle", L"Mezclar"), 0, 5, slate, false, false });
+		DC.botones.push_back({ g->Resize(698, 8, 762, 38), Tr(L"Test", L"Probar"), 0, 6, indigo, false, false });
+		DC.botones.push_back({ g->Resize(768, 8, 850, 38), Tr(L"Import", L"Importar"), 0, 11, SColor(255, 68, 188, 224), false, false });
+		DC.botones.push_back({ g->Resize(856, 8, 938, 38), Tr(L"Save", L"Guardar"), 0, 7, oro, true, false });
 		DC.botones.push_back({ g->Resize(944, 8, 1014, 38), Tr(L"More  ▾", L"Más  ▾"), 0, 8, oro, false, DC.popup == DP_MORE });
 	} else {
 		DC.botones.push_back({ g->Resize(638, 8, 712, 38), Tr(L"Sort", L"Ordenar"), 0, 4, slate, false, false });
@@ -1159,14 +1169,236 @@ void DibujarCatalogoDerecho(float dt) {
 irr::core::recti RectPopupActual() {
 	auto g = mainGame;
 	switch(DC.popup) {
-	case DP_DECKS:      return g->Resize(106, 42, 360, 420);
-	case DP_BANLIST:    return g->Resize(334, 42, 574, 400);
+	case DP_DECKS:      return g->Resize(100, 42, 354, 420);
+	case DP_BANLIST:    return g->Resize(302, 42, 542, 400);
 	case DP_MORE:       return g->Resize(808, 42, 1014, 266);
 	case DP_SAVE_AS:
 	case DP_RENAME:     return g->Resize(352, 240, 672, 370);
 	case DP_ADV_FILTER: return g->Resize(196, 76, 828, 558);
 	default:            return irr::core::recti(0, 0, 0, 0);
 	}
+}
+
+// Abre el buscador nativo de archivos del sistema filtrado a .ydk y .ydke (seleccion multiple)
+std::vector<std::wstring> AbrirSelectorArchivosMazo() {
+	std::vector<std::wstring> rutas;
+#if EDOPRO_MACOS
+	const bool es = EsEspanol();
+	const auto raw = EDOPRO_OpenDeckFilesDialog(
+		es ? "Importar mazo(s)" : "Import Deck(s)",
+		es ? "Selecciona uno o más archivos de mazo de EDOPro (.ydk, .ydke)" : "Select one or more EDOPro deck files (.ydk, .ydke)",
+		es ? "Importar" : "Import");
+	rutas.reserve(raw.size());
+	for(const auto& p : raw) {
+		if(!p.empty())
+			rutas.push_back(BufferIO::DecodeUTF8(p));
+	}
+#elif defined(_WIN32)
+	const bool es = EsEspanol();
+	std::vector<wchar_t> buf(65536, L'\0');
+	OPENFILENAMEW ofn{};
+	ofn.lStructSize = sizeof(ofn);
+	ofn.lpstrFilter = es
+		? L"Mazos de EDOPro (*.ydk;*.ydke)\0*.ydk;*.ydke\0Mazos YDK (*.ydk)\0*.ydk\0Enlaces YDKE (*.ydke)\0*.ydke\0\0"
+		: L"EDOPro Decks (*.ydk;*.ydke)\0*.ydk;*.ydke\0YDK Decks (*.ydk)\0*.ydk\0YDKE Files (*.ydke)\0*.ydke\0\0";
+	ofn.lpstrFile = buf.data();
+	ofn.nMaxFile = (DWORD)buf.size();
+	ofn.lpstrTitle = es ? L"Importar mazo(s)" : L"Import Deck(s)";
+	ofn.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+	if(GetOpenFileNameW(&ofn)) {
+		const wchar_t* p = buf.data();
+		const std::wstring dir = p;
+		p += dir.size() + 1;
+		if(*p == L'\0') {
+			rutas.push_back(dir);
+		} else {
+			while(*p) {
+				const std::wstring fname = p;
+				rutas.push_back(dir + L"\\" + fname);
+				p += fname.size() + 1;
+			}
+		}
+	}
+#else
+	if(FILE* fp = popen("zenity --file-selection --multiple --separator='\n' --file-filter='EDOPro Decks | *.ydk *.ydke' 2>/dev/null", "r")) {
+		char line[4096];
+		while(fgets(line, sizeof(line), fp)) {
+			std::string s(line);
+			while(!s.empty() && (s.back() == '\n' || s.back() == '\r'))
+				s.pop_back();
+			if(!s.empty())
+				rutas.push_back(BufferIO::DecodeUTF8(s));
+		}
+		pclose(fp);
+	}
+#endif
+	return rutas;
+}
+
+bool CargarArchivoMazoExterno(const std::wstring& ruta, Deck& out) {
+	out.clear();
+	const auto ext = Utils::GetFileExtension(ruta);
+	if(ext == L"ydk") {
+		if(!DeckManager::LoadDeckFromFile(Utils::ToPathString(ruta), out, true))
+			return false;
+		return !(out.main.empty() && out.extra.empty() && out.side.empty());
+	}
+	if(ext == L"ydke") {
+		FileStream fs{ Utils::ToPathString(ruta), FileStream::in };
+		if(!fs.good())
+			return false;
+		std::string raw((std::istreambuf_iterator<char>(fs)), std::istreambuf_iterator<char>());
+		if(raw.size() >= 3 && (unsigned char)raw[0] == 0xEF && (unsigned char)raw[1] == 0xBB && (unsigned char)raw[2] == 0xBF)
+			raw.erase(0, 3);
+		std::wstring content = BufferIO::DecodeUTF8(raw);
+		const auto pos = content.find(L"ydke://");
+		if(pos != std::wstring::npos) {
+			size_t end = pos;
+			while(end < content.size() && content[end] != L' ' && content[end] != L'\t' && content[end] != L'\r' && content[end] != L'\n')
+				++end;
+			const std::wstring token = content.substr(pos, end - pos);
+			DeckManager::ImportDeckBase64(out, token.c_str());
+		} else {
+			auto isWs = [](wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L'\n'; };
+			size_t b = 0, e = content.size();
+			while(b < e && isWs(content[b])) ++b;
+			while(e > b && isWs(content[e - 1])) --e;
+			if(b < e)
+				DeckManager::ImportDeckBase64Omega(out, epro::wstringview(content.data() + b, e - b));
+		}
+		return !(out.main.empty() && out.extra.empty() && out.side.empty());
+	}
+	return false;
+}
+
+std::wstring SanitizarNombreMazo(const std::wstring& crudo) {
+	std::wstring limpio;
+	limpio.reserve(crudo.size());
+	for(wchar_t c : crudo) {
+		if(c < 32 || c == L'<' || c == L'>' || c == L':' || c == L'"' || c == L'/' || c == L'\\' || c == L'|' || c == L'?' || c == L'*')
+			continue;
+		limpio.push_back(c);
+	}
+	while(!limpio.empty() && (limpio.front() == L' ' || limpio.front() == L'\t'))
+		limpio.erase(limpio.begin());
+	while(!limpio.empty() && (limpio.back() == L' ' || limpio.back() == L'\t' || limpio.back() == L'.'))
+		limpio.pop_back();
+	if(limpio.empty())
+		limpio = Tr(L"Imported Deck", L"Mazo importado");
+	return limpio;
+}
+
+std::wstring NombreMazoUnico(const std::wstring& baseRaw, const std::vector<std::wstring>& recienCreados) {
+	auto g = mainGame;
+	const std::wstring base = SanitizarNombreMazo(baseRaw);
+	auto existe = [&](const std::wstring& cand) -> bool {
+		if(g && g->cbDBDecks) {
+			for(irr::u32 i = 0; i < g->cbDBDecks->getItemCount(); ++i) {
+				const wchar_t* item = g->cbDBDecks->getItem(i);
+				if(item && Utils::EqualIgnoreCase<epro::wstringview>(cand, item))
+					return true;
+			}
+		}
+		for(const auto& prev : recienCreados) {
+			if(Utils::EqualIgnoreCase<epro::wstringview>(cand, prev))
+				return true;
+		}
+		return Utils::FileExists(epro::format(EPRO_TEXT("./deck/{}.ydk"), Utils::ToPathString(cand)));
+	};
+	if(!existe(base))
+		return base;
+	for(int n = 2; n < 1000; ++n) {
+		const std::wstring cand = epro::format(L"{} ({})", base, n);
+		if(!existe(cand))
+			return cand;
+	}
+	return epro::format(L"{} ({})", base, (unsigned)std::time(nullptr));
+}
+
+void ImportarMazosDesdeArchivos() {
+	auto g = mainGame;
+	if(!g || g->is_siding)
+		return;
+	DC.popup = DP_NONE;
+	SincronizarWidgetsDeck();
+
+	const auto rutas = AbrirSelectorArchivosMazo();
+	if(rutas.empty())
+		return;
+
+	Utils::MakeDirectory(EPRO_TEXT("./deck"));
+	std::vector<std::wstring> recienCreados;
+	std::wstring ultimoNombre;
+	int importados = 0;
+	int fallidos = 0;
+
+	for(const auto& ruta : rutas) {
+		Deck tmp;
+		if(!CargarArchivoMazoExterno(ruta, tmp)) {
+			++fallidos;
+			continue;
+		}
+		const std::wstring stem = Utils::GetFileName(ruta);
+		const std::wstring finalName = NombreMazoUnico(stem, recienCreados);
+		if(DeckManager::SaveDeck(Utils::ToPathString(finalName), tmp)) {
+			recienCreados.push_back(finalName);
+			ultimoNombre = finalName;
+			++importados;
+		} else {
+			++fallidos;
+		}
+	}
+
+	if(importados > 0) {
+		SonidoUltra("ui_confirm", 80.f);
+		gGameConfig->lastdeck = ultimoNombre;
+		if(g->cbDBDecks) {
+			g->RefreshDeck(g->cbDBDecks);
+			DispararComboDeck(g->cbDBDecks);
+		}
+		const auto& loaded = g->deckBuilder.GetCurrentDeck();
+		if(!loaded.main.empty())
+			g->ShowCardInfo(loaded.main[0]->code);
+		else if(!loaded.extra.empty())
+			g->ShowCardInfo(loaded.extra[0]->code);
+		else if(!loaded.side.empty())
+			g->ShowCardInfo(loaded.side[0]->code);
+		if(importados == 1 && fallidos == 0) {
+			MostrarToast(epro::format(L"{}: {}", Tr(L"Deck imported", L"Mazo importado"), ultimoNombre));
+		} else if(fallidos == 0) {
+			MostrarToast(epro::format(Tr(L"Imported {} decks", L"Se importaron {} mazos"), importados));
+		} else {
+			MostrarToast(epro::format(Tr(L"Imported {} decks ({} skipped)", L"Importados {} mazos ({} omitidos)"), importados, fallidos));
+		}
+	} else if(fallidos > 0) {
+		MostrarToast(Tr(L"Could not import selected deck file(s)", L"No se pudo importar el archivo de mazo"));
+	}
+}
+
+void DibujarTooltipImportar() {
+	auto g = mainGame;
+	if(!g || g->is_siding || !fMini || DC.popup != DP_NONE || HayModalEDOProAbierto())
+		return;
+	const auto rBtn = g->Resize(768, 8, 850, 38);
+	if(!rBtn.isPointInside(DC.mouse))
+		return;
+	const std::wstring t1 = Tr(L"Import deck from file", L"Importar mazo desde archivo");
+	const std::wstring t2 = Tr(L"Choose one or more .ydk / .ydke files", L"Elige uno o más archivos .ydk / .ydke");
+	const int pad = g->Scale(10);
+	const int tw = std::max(AnchoTexto(fMini, t1), AnchoTexto(fMini, t2)) + pad * 2;
+	const int lh = std::max(14, g->Scale(16));
+	const int th = lh * 2 + pad * 2;
+	const auto sz = g->driver->getScreenSize();
+	int tx = (rBtn.UpperLeftCorner.X + rBtn.LowerRightCorner.X - tw) / 2;
+	tx = std::max(g->Scale(8), std::min(tx, (int)sz.Width - tw - g->Scale(8)));
+	const int ty = rBtn.LowerRightCorner.Y + g->Scale(8);
+	if(!PanelVidrio((float)tx, (float)ty, (float)(tx + tw), (float)(ty + th),
+					SColor(220, 16, 22, 36), SColor(240, 10, 13, 24), SColor(200, 96, 206, 238), 9.f, 1.f, 0.94f)) {
+		RectV((float)tx, (float)ty, (float)(tx + tw), (float)(ty + th), SColor(246, 16, 22, 36), SColor(250, 10, 13, 24));
+		Contorno((float)tx, (float)ty, (float)(tx + tw - 1), (float)(ty + th - 1), 1, SColor(200, 96, 206, 238));
+	}
+	Texto(fMini, t1, irr::core::recti(tx + pad, ty + pad, tx + tw - pad, ty + pad + lh), SColor(255, 220, 244, 255), false);
+	Texto(fMini, t2, irr::core::recti(tx + pad, ty + pad + lh, tx + tw - pad, ty + th - pad), SColor(225, 184, 198, 222), false);
 }
 
 void DibujarDropdownsDeck(float dt) {
@@ -1519,6 +1751,7 @@ void DrawDeckOverlay() {
 	}
 
 	DibujarTooltipBanlist();
+	DibujarTooltipImportar();
 
 	if(DC.toast_t > 0.f && fMini) {
 		DC.toast_t = std::max(0.f, DC.toast_t - dt);
@@ -1791,17 +2024,19 @@ bool DeckEvent(const irr::SEvent& ev) {
 				if(!b.rect.isPointInside(DC.mouse))
 					continue;
 				if(b.kind == 0) {
-					if(b.id == 1) { g->deckBuilder.Terminate(); return true; }
-					if(b.id == 2) { DC.popup = DP_DECKS; DC.pop_scroll = DC.pop_scroll_obj = 0.f; SincronizarWidgetsDeck(); return true; }
-					if(b.id == 3) { DC.popup = DP_BANLIST; DC.pop_scroll = DC.pop_scroll_obj = 0.f; SincronizarWidgetsDeck(); return true; }
-					if(b.id == 4) { g->deckBuilder.TriggerButton(BUTTON_SORT_DECK); return true; }
-					if(b.id == 5) { g->deckBuilder.TriggerButton(BUTTON_SHUFFLE_DECK); return true; }
-					if(b.id == 6) { g->deckBuilder.TriggerButton(BUTTON_HAND_TEST); return true; }
-					if(b.id == 7) { g->deckBuilder.TriggerButton(BUTTON_SAVE_DECK); MostrarToast(Tr(L"Deck saved", L"Mazo guardado")); return true; }
-					if(b.id == 8) { DC.popup = DP_MORE; SincronizarWidgetsDeck(); return true; }
-					if(b.id == 9) { g->deckBuilder.TriggerButton(BUTTON_SIDE_RELOAD); return true; }
-					if(b.id == 10) { g->deckBuilder.TriggerButton(BUTTON_SIDE_OK); return true; }
+					if(b.id == 1) { SonidoUltra("ui_cancel", 55.f); g->deckBuilder.Terminate(); return true; }
+					if(b.id == 2) { SonidoUltra("action_select", 45.f); DC.popup = DP_DECKS; DC.pop_scroll = DC.pop_scroll_obj = 0.f; SincronizarWidgetsDeck(); return true; }
+					if(b.id == 3) { SonidoUltra("action_select", 45.f); DC.popup = DP_BANLIST; DC.pop_scroll = DC.pop_scroll_obj = 0.f; SincronizarWidgetsDeck(); return true; }
+					if(b.id == 4) { SonidoUltra("card_remove", 55.f); g->deckBuilder.TriggerButton(BUTTON_SORT_DECK); return true; }
+					if(b.id == 5) { SonidoUltra("card_remove", 55.f); g->deckBuilder.TriggerButton(BUTTON_SHUFFLE_DECK); return true; }
+					if(b.id == 6) { SonidoUltra("action_select", 45.f); g->deckBuilder.TriggerButton(BUTTON_HAND_TEST); return true; }
+					if(b.id == 11) { SonidoUltra("action_select", 45.f); ImportarMazosDesdeArchivos(); return true; }
+					if(b.id == 7) { SonidoUltra("ui_confirm", 70.f); g->deckBuilder.TriggerButton(BUTTON_SAVE_DECK); MostrarToast(Tr(L"Deck saved", L"Mazo guardado")); return true; }
+					if(b.id == 8) { SonidoUltra("action_select", 45.f); DC.popup = DP_MORE; SincronizarWidgetsDeck(); return true; }
+					if(b.id == 9) { SonidoUltra("card_remove", 55.f); g->deckBuilder.TriggerButton(BUTTON_SIDE_RELOAD); return true; }
+					if(b.id == 10) { SonidoUltra("ui_confirm", 70.f); g->deckBuilder.TriggerButton(BUTTON_SIDE_OK); return true; }
 				} else if(b.kind == 1) {
+					SonidoUltra("action_select", 45.f);
 					const int cat = (int)b.id;
 					g->cbCardType->setSelected(cat);
 					g->ReloadCBCardType2();
@@ -1811,6 +2046,7 @@ bool DeckEvent(const irr::SEvent& ev) {
 					g->deckBuilder.StartFilter(true);
 					return true;
 				} else if(b.kind == 2) {
+					SonidoUltra("action_select", 45.f);
 					const int curCat = g->cbCardType ? g->cbCardType->getSelected() : 0;
 					const int targetCat = (curCat == 2 || curCat == 3) ? curCat : 1;
 					if(curCat != targetCat) {
@@ -1830,6 +2066,7 @@ bool DeckEvent(const irr::SEvent& ev) {
 						MostrarToast(b.id == 2 ? Tr(L"Added to Side Deck", L"Añadida al Side Deck") : Tr(L"Added to Deck", L"Añadida al Mazo"));
 					return true;
 				} else if(b.kind == 4) {
+					SonidoUltra(b.id == 1 ? "ui_cancel" : "action_select", 45.f);
 					if(b.id == 1) {
 						if(g->ebCardName) g->ebCardName->setText(L"");
 						g->deckBuilder.StartFilter(true);

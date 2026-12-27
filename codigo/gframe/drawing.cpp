@@ -370,16 +370,33 @@ void Game::DrawCard(ClientCard* pcard) {
 	matManager.mCard.AmbientColor = 0xffffffff;
 	matManager.mCard.DiffuseColor = ((int)std::round(pcard->curAlpha) << 24) | 0xffffff;
 	irr::core::matrix4 fino_m = pcard->mTransform;
-	{
-		float fx, fy, fz;
-		if(fino::AtaqueOffset(pcard, &fx, &fy, &fz)) {
-			fino_m.setTranslation(fino_m.getTranslation() + irr::core::vector3df(fx, fy, fz));
-			driver->setTransform(irr::video::ETS_WORLD, fino_m);
-		} else {
-			fino::InclinarMano(pcard, fino_m.pointer());
-			fino::DeformarCarta(pcard, fino_m.pointer());
-			driver->setTransform(irr::video::ETS_WORLD, fino_m);
+	if(fino::AtaqueTransform(pcard, fino_m.pointer())) {
+		// Estela de fantasmas 3D de la carta atacante durante la embestida
+		if(pcard->mTransform(2, 2) > -0.99) {
+			auto* frontTex = imageManager.GetTextureCard(pcard->code, imgType::ART);
+			const float savedAlpha = pcard->curAlpha;
+			for(int gi = 3; gi >= 1; --gi) {
+				irr::core::matrix4 ghostM = pcard->mTransform;
+				float ghostAlpha = 0.f;
+				if(fino::AtaqueFantasmaTransform(pcard, gi, ghostM.pointer(), &ghostAlpha)) {
+					pcard->curAlpha = savedAlpha * ghostAlpha;
+					driver->setTransform(irr::video::ETS_WORLD, ghostM);
+					if(!fino::DrawFieldCard(pcard, frontTex, true, ghostM.pointer())) {
+						matManager.mCard.DiffuseColor = ((int)std::round(pcard->curAlpha) << 24) | 0xffffff;
+						matManager.mCard.setTexture(0, frontTex);
+						driver->setMaterial(matManager.mCard);
+						driver->drawVertexPrimitiveList(matManager.vCardFront, 4, matManager.iRectangle, 2);
+					}
+				}
+			}
+			pcard->curAlpha = savedAlpha;
+			matManager.mCard.DiffuseColor = ((int)std::round(pcard->curAlpha) << 24) | 0xffffff;
 		}
+		driver->setTransform(irr::video::ETS_WORLD, fino_m);
+	} else {
+		fino::InclinarMano(pcard, fino_m.pointer());
+		fino::DeformarCarta(pcard, fino_m.pointer());
+		driver->setTransform(irr::video::ETS_WORLD, fino_m);
 	}
 	auto m22 = pcard->mTransform(2, 2);
 	if(m22 > -0.99 || pcard->is_moving) {
@@ -1046,8 +1063,8 @@ void Game::DrawSpec() {
 										   0xffff4040, 0xff40ff40, 0xff4040ff, 0xff40ffff, 0xffff40ff, 0xffffff40, 0xffffffff, 0xff808080, 0xff404040};
 		if(chatTiming[i] > 0.0f) {
 			chatTiming[i] -= (float)delta_time * 60.0f / 1000.0f;
-			// En duelo los mensajes se muestran en el Chat flotante Glassmorphism estilo LoL
-			if(dInfo.isInDuel)
+			// En duelo y en el lobby moderno los mensajes se muestran en su propio chat Glassmorphism
+			if(dInfo.isInDuel || fino::IsLobbyActive())
 				continue;
 			if(dInfo.isStarted && i >= 5)
 				continue;

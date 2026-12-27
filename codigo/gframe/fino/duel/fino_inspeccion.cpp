@@ -292,7 +292,8 @@ bool DrawFieldCard(const ClientCard* pcard, irr::video::ITexture* tex, bool isFr
 	cp.alpha = alpha;
 	cp.cornerRadius = 0.030f;
 	cp.edgeSoftness = 0.012f;
-	cp.alphaCutoff = 0.08f; // evita escribir profundidad en esquinas transparentes (Xyz/pilas)
+	const bool solidCard = (alpha >= 0.95f);
+	cp.alphaCutoff = solidCard ? 0.08f : 0.005f; // evita escribir profundidad en esquinas transparentes (Xyz/pilas) y mantiene suaves los fantasmas de ataque
 	cp.holoIntensity = holoInt * foilScale;
 	cp.parallaxDepth = (inHand ? 0.032f : 0.024f) * foilScale;
 	cp.timePhase = isSpecial ? (tSec * 0.22f + cardSeed) : 0.f;
@@ -307,7 +308,7 @@ bool DrawFieldCard(const ClientCard* pcard, irr::video::ITexture* tex, bool isFr
 	cp.hoverBoost = hovered ? (inHand ? (0.45f + 0.55f * tiltMag) : 0.75f) : 0.f;
 
 	shaders::SetCardParams(cp);
-	auto mat = shaders::MakeCardMaterial(driver, tex, foil, true, true, true);
+	auto mat = shaders::MakeCardMaterial(driver, tex, foil, true, solidCard, true);
 	driver->setMaterial(mat);
 	driver->drawVertexPrimitiveList(isFront ? matManager.vCardFront : matManager.vCardBack, 4, matManager.iRectangle, 2);
 	return true;

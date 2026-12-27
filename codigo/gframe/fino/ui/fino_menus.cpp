@@ -123,39 +123,31 @@ void BotonAccionMenu(const BotonMenu& b, float escala_k, float hover, bool apret
 			hover);
 	IconoAtlas(b.celda, cx, cy, d * 0.56f, icoCol);
 
-	// Etiqueta corta clara debajo del icono en pastilla redondeada SDF
+	// Etiqueta corta limpia directamente debajo del icono (texto flotante con sombra suave, sin caja)
 	if(fMini && !b.etiqueta.empty()) {
-		const int w = std::max((int)(54 * s), AnchoTexto(fMini, b.etiqueta) + (int)(14 * s));
-		const float h = 18 * s, y0 = cy + b.d * 0.54f + 5 * s;
+		const int w = std::max((int)(54 * s), AnchoTexto(fMini, b.etiqueta) + (int)(10 * s));
+		const float h = 17 * s, y0 = cy + b.d * 0.54f + 4 * s;
 		const float lx0 = cx - w * 0.5f, lx1 = cx + w * 0.5f;
-		const SColor lblTop = MezclaColorMenu(SColor(188, 16, 20, 32), SColor(225,
-			(irr::u32)(22 + b.acento.getRed() * 0.22f),
-			(irr::u32)(24 + b.acento.getGreen() * 0.22f),
-			(irr::u32)(36 + b.acento.getBlue() * 0.22f)), energy);
-		const SColor lblBot = MezclaColorMenu(SColor(208, 10, 12, 22), SColor(235,
-			(irr::u32)(12 + b.acento.getRed() * 0.14f),
-			(irr::u32)(14 + b.acento.getGreen() * 0.14f),
-			(irr::u32)(22 + b.acento.getBlue() * 0.14f)), energy);
-		const SColor lblBorder = MezclaColorMenu(
-			SColor(95, b.acento.getRed(), b.acento.getGreen(), b.acento.getBlue()),
-			SColor(230, b.acento.getRed(), b.acento.getGreen(), b.acento.getBlue()),
-			energy);
-
-		if(!PillSDF(lx0, y0, lx1, y0 + h, lblTop, lblBot, lblBorder, 6.f * s, std::max(1.f, s), 0.35f + 0.25f * hover, alfa)) {
-			RectV(lx0, y0, lx1, y0 + h, lblTop, lblBot);
-			Contorno(lx0, y0, lx1 - 1, y0 + h - 1, 1, lblBorder);
-		}
+		const irr::core::recti rLbl((int)lx0, (int)y0, (int)lx1, (int)(y0 + h));
+		const irr::core::recti rShad(rLbl.UpperLeftCorner.X + 1, rLbl.UpperLeftCorner.Y + 1, rLbl.LowerRightCorner.X + 1, rLbl.LowerRightCorner.Y + 1);
+		const irr::core::recti rShad2(rLbl.UpperLeftCorner.X, rLbl.UpperLeftCorner.Y + 2, rLbl.LowerRightCorner.X, rLbl.LowerRightCorner.Y + 2);
+		Texto(fMini, b.etiqueta, rShad2, SColor((irr::u32)(165 * alfa), 4, 6, 12), true);
+		Texto(fMini, b.etiqueta, rShad, SColor((irr::u32)(220 * alfa), 6, 8, 14), true);
+		const SColor txtHover(255,
+			std::min<irr::u32>(255, (irr::u32)(200 + b.acento.getRed() * 0.28f)),
+			std::min<irr::u32>(255, (irr::u32)(200 + b.acento.getGreen() * 0.28f)),
+			std::min<irr::u32>(255, (irr::u32)(200 + b.acento.getBlue() * 0.28f)));
 		const SColor txtCol = MezclaColorMenu(
-			SColor((irr::u32)(240 * alfa), 232, 236, 246),
-			SColor((irr::u32)(255 * alfa), 255, 250, 236),
+			SColor((irr::u32)(242 * alfa), 236, 240, 248),
+			SColor((irr::u32)(255 * alfa), txtHover.getRed(), txtHover.getGreen(), txtHover.getBlue()),
 			energy);
-		Texto(fMini, b.etiqueta, irr::core::recti((int)lx0, (int)y0, (int)lx1, (int)(y0 + h)), txtCol, true);
+		Texto(fMini, b.etiqueta, rLbl, txtCol, true);
 
 		// Indicador discreto de atajo de teclado en los botones Si / No
 		if(pregunta_activa && mainGame && (b.bt == mainGame->btnYes || b.bt == mainGame->btnNo)) {
 			const std::wstring hk = (b.bt == mainGame->btnYes) ? L"[Space]" : L"[Del / Esc]";
 			const int hw = AnchoTexto(fMini, hk) + (int)(8 * s);
-			const float hy0 = y0 + h + 3 * s, hh = 14 * s;
+			const float hy0 = y0 + h + 2 * s, hh = 14 * s;
 			const SColor hc = (b.bt == mainGame->btnYes)
 				? SColor((irr::u32)(215 * alfa), 240, 202, 98)
 				: SColor((irr::u32)(190 * alfa), 184, 194, 214);
@@ -373,8 +365,8 @@ void ArmarMenuCarta(float s) {
 	if(n == 0)
 		return;
 
-	const float d = 40 * s, paso = 94 * s;
-	const float padX = 50 * s, padTop = 30 * s, padBot = 36 * s;
+	const float d = 40 * s, paso = 84 * s;
+	const float padX = 44 * s, padTop = 26 * s, padBot = 36 * s;
 	const float trayW = (n - 1) * paso + padX * 2.f;
 
 	float cx = (float)menu_rect.getCenter().X;
@@ -704,7 +696,8 @@ void ConfirmarOpcion(size_t idx) {
 		return;
 	if(idx >= g->dField.select_options.size())
 		return;
-	SonidoMomento("boton_raton");
+	if(!SonidoUltra("action_select", 45.f))
+		SonidoMomento("boton_raton");
 	g->dField.selected_option = idx;
 	g->dField.SetResponseSelectedOption();
 }
@@ -713,7 +706,8 @@ void CancelarOpciones() {
 	auto g = mainGame;
 	if(!OPT.activo || !g || EstaCerrando(g->wOptions) || !OpcionesCancelables())
 		return;
-	SonidoMomento("boton_raton");
+	if(!SonidoUltra("ui_cancel", 55.f))
+		SonidoMomento("boton_raton");
 	g->dField.CancelOrFinish();
 }
 
@@ -1365,11 +1359,14 @@ void DibujarMenus() {
 	EsconderGuardando(g->wQuery, tmp);
 	EsconderGuardando(g->wCmdMenu, menu_rect);
 	static bool antes_q = false, antes_m = false, antes_o = false;
+	static int ult_hover_menu = -1;
 	const bool vq = g->wQuery && g->wQuery->isVisible() && !EstaCerrando(g->wQuery);
 	const bool vo = g->wOptions && g->wOptions->isVisible() && !EstaCerrando(g->wOptions) && !g->dField.select_options.empty();
 	const bool vm = g->wCmdMenu && g->wCmdMenu->isVisible();
-	if(vq && !antes_q)
+	if(vq && !antes_q) {
 		pregunta_t = 0;
+		SonidoUltra("chain_prompt", 120.f);
+	}
 	if(vo && !antes_o) {
 		OPT.t = 0.f;
 		OPT.focus = 0;
@@ -1378,11 +1375,16 @@ void DibujarMenus() {
 		OPT.scroll = OPT.scroll_obj = 0.f;
 		OPT.dragging_scroll = false;
 		OPT.hover.assign(g->dField.select_options.size(), 0.f);
+		SonidoUltra("chain_prompt", 120.f);
 	}
 	if(vm && !antes_m) {
 		menu_t = 0;
+		ult_hover_menu = -1;
 		for(float& h : menu_hover) h = 0.f;
+		SonidoUltra("menu_open", 80.f);
 	}
+	if(!vm && !vq)
+		ult_hover_menu = -1;
 	antes_q = vq;
 	antes_o = vo;
 	antes_m = vm;
@@ -1401,17 +1403,6 @@ void DibujarMenus() {
 	} else if(menu_activo) {
 		ArmarMenuCarta(s);
 		menu_t = std::min(1.f, menu_t + dt / 190.f);
-		if(menu_bandeja.getWidth() > 0) {
-			const float aTray = easeOutCubic(menu_t);
-			const float x0 = (float)menu_bandeja.UpperLeftCorner.X;
-			const float y0 = (float)menu_bandeja.UpperLeftCorner.Y + (1.f - aTray) * 8 * s;
-			const float x1 = (float)menu_bandeja.LowerRightCorner.X;
-			const float y1 = (float)menu_bandeja.LowerRightCorner.Y + (1.f - aTray) * 8 * s;
-			if(!PanelVidrio(x0, y0, x1, y1, SColor(178, 14, 18, 32), SColor(214, 8, 11, 20), SColor(155, 220, 182, 86), 13.f, aTray, 0.94f)) {
-				RectV(x0, y0, x1, y1, SColor((irr::u32)(230 * aTray), 16, 20, 32), SColor((irr::u32)(240 * aTray), 10, 12, 22));
-				Contorno(x0, y0, x1 - 1, y1 - 1, 1, SColor((irr::u32)(160 * aTray), 215, 175, 78));
-			}
-		}
 	} else {
 		menu_botones.clear();
 		menu_apretado = -1;
@@ -1439,6 +1430,11 @@ void DibujarMenus() {
 	}
 
 	// Tooltip inteligente Glassmorphism sobre el boton de accion en hover
+	if(hoveredIdx != ult_hover_menu) {
+		if(hoveredIdx >= 0)
+			SonidoUltra("ui_hover", 45.f);
+		ult_hover_menu = hoveredIdx;
+	}
 	if(menu_activo && hoveredIdx >= 0 && hoveredIdx < (int)menu_botones.size()) {
 		const float hAlfa = easeOutCubic(menu_hover[std::min<size_t>((size_t)hoveredIdx, 11)]);
 		DibujarTooltipAccion(menu_botones[hoveredIdx], hAlfa, s);
@@ -1462,7 +1458,8 @@ bool ClicMenus(const irr::SEvent& ev) {
 		if(ev.MouseInput.Event == irr::EMIE_LMOUSE_LEFT_UP && CB.pressed) {
 			CB.pressed = false;
 			if(insideCB && mainGame) {
-				SonidoMomento("boton_raton");
+				if(!SonidoUltra(CB.esFinish ? "ui_confirm" : "ui_cancel", 55.f))
+					SonidoMomento("boton_raton");
 				mainGame->dField.CancelOrFinish();
 			}
 			return true;
@@ -1524,6 +1521,12 @@ bool ClicMenus(const irr::SEvent& ev) {
 		if(a < 0)
 			return tapa;
 		if(a == idx && a < (int)menu_botones.size() && menu_botones[a].bt) {
+			if(pregunta_activa) {
+				const bool esNoBtn = (menu_botones[a].bt == mainGame->btnNo);
+				SonidoUltra(esNoBtn ? "ui_cancel" : "action_select", 45.f);
+			} else {
+				SonidoUltra("action_select", 45.f);
+			}
 			irr::SEvent e{};
 			e.EventType = irr::EET_GUI_EVENT;
 			e.GUIEvent.Caller = menu_botones[a].bt;
@@ -1574,6 +1577,7 @@ bool TeclaMenus(const irr::SEvent& ev) {
 			// Pequeno margen de 55ms al abrir para evitar disparar dos prompts seguidos por accidente
 			if(pregunta_t < 0.30f)
 				return true;
+			SonidoUltra(esSi ? "action_select" : "ui_cancel", 45.f);
 			return DispararBoton(esSi ? g->btnYes : g->btnNo);
 		}
 		return false;
@@ -1581,15 +1585,18 @@ bool TeclaMenus(const irr::SEvent& ev) {
 
 	// 2. Mensaje de aviso en duelo (wMessage)
 	if(g->wMessage && g->wMessage->isVisible() && g->btnMsgOK) {
-		if(esSi || k == irr::KEY_ESCAPE)
+		if(esSi || k == irr::KEY_ESCAPE) {
+			SonidoUltra(k == irr::KEY_ESCAPE ? "ui_cancel" : "action_select", 45.f);
 			return DispararBoton(g->btnMsgOK);
+		}
 		return false;
 	}
 
 	// 3. Cancelar / Terminar cuando el boton Cancelar/Terminar esta activo (cadenas, objetivos, tributos, etc.)
 	if(esNo && g->btnCancelOrFinish && g->btnCancelOrFinish->isVisible() &&
 	   !LogAbierto() && !AjustesAbierto() && !IsSettingsOpen() && !IsFileSaveOpen()) {
-		SonidoMomento("boton_raton");
+		if(!SonidoUltra("ui_cancel", 55.f))
+			SonidoMomento("boton_raton");
 		g->dField.CancelOrFinish();
 		return true;
 	}

@@ -2069,6 +2069,51 @@ bool SonidoMomento(const char* clave) {
 	return gSoundManager->PlayFile(epro::format("./sound/fino/momentos/{}_{}.mp3", clave, cual));
 }
 
+// sonidos tactiles CC0 de EDOPro Ultra (./sound/fino/ultra/<clave>[_<n>].wav) con cooldown por clave
+bool SonidoUltra(const char* clave, float cooldownMs) {
+	if(!clave || !clave[0] || !gSoundManager)
+		return false;
+	if(!gGameConfig || !gGameConfig->ultra_ui_sfx)
+		return false;
+	if(mainGame && mainGame->dInfo.isCatchingUp)
+		return false;
+	const float ahora = TiempoSegundos();
+	if(cooldownMs > 0.f) {
+		static std::unordered_map<std::string, float> ultimo_t;
+		auto& prev = ultimo_t[clave];
+		if(prev > 0.f && (ahora - prev) * 1000.f < cooldownMs)
+			return false;
+		prev = ahora;
+	}
+	struct EntradaUltra {
+		int variantes = 0; // >0 => <clave>_1..N.wav; -1 => <clave>.wav; 0 => no existe
+		int ultimo = 0;
+	};
+	static std::unordered_map<std::string, EntradaUltra> cache;
+	auto it = cache.find(clave);
+	if(it == cache.end()) {
+		EntradaUltra e{};
+		int n = 0;
+		while(std::ifstream(epro::format("./sound/fino/ultra/{}_{}.wav", clave, n + 1)).good())
+			++n;
+		if(n > 0)
+			e.variantes = n;
+		else if(std::ifstream(epro::format("./sound/fino/ultra/{}.wav", clave)).good())
+			e.variantes = -1;
+		it = cache.emplace(clave, e).first;
+	}
+	auto& e = it->second;
+	if(e.variantes == 0)
+		return false;
+	if(e.variantes < 0)
+		return gSoundManager->PlayFile(epro::format("./sound/fino/ultra/{}.wav", clave));
+	int cual = std::min(e.variantes, 1 + (int)azar(0.f, (float)e.variantes));
+	if(e.variantes > 1 && cual == e.ultimo)
+		cual = (cual % e.variantes) + 1;
+	e.ultimo = cual;
+	return gSoundManager->PlayFile(epro::format("./sound/fino/ultra/{}_{}.wav", clave, cual));
+}
+
 // golpe del choque segun el dano de batalla
 bool SonidoGolpe(int dano) {
 	return SonidoMomento(dano <= 0 ? "golpe_sin" : dano < 1000 ? "golpe_bajo" : dano < 2500 ? "golpe_medio" : "golpe_fuerte");

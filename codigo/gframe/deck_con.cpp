@@ -1127,8 +1127,10 @@ void DeckBuilder::GetHoveredCard() {
 		dragy = mouse_pos.Y;
 	}
 	if(!is_draging && pre_code != hovered_code) {
-		if(hovered_code)
+		if(hovered_code) {
 			mainGame->ShowCardInfo(hovered_code);
+			fino::SonidoUltra("card_hover", 60.f);
+		}
 	}
 }
 #define CHECK_AND_SET(x) if(x != prev_##x) {\
@@ -1678,6 +1680,8 @@ bool DeckBuilder::push_main(const CardDataC* pointer, int seq, bool forced) {
 		container.insert(container.begin() + seq, pointer);
 	else
 		container.push_back(pointer);
+	if(!forced)
+		fino::SonidoUltra("card_place", 45.f);
 	GetHoveredCard();
 	RefreshLimitationStatusOnAdded(pointer, DeckType::MAIN);
 	return true;
@@ -1705,6 +1709,8 @@ bool DeckBuilder::push_extra(const CardDataC* pointer, int seq, bool forced) {
 		container.insert(container.begin() + seq, pointer);
 	else
 		container.push_back(pointer);
+	if(!forced)
+		fino::SonidoUltra("card_place", 45.f);
 	GetHoveredCard();
 	RefreshLimitationStatusOnAdded(pointer, DeckType::EXTRA);
 	return true;
@@ -1717,6 +1723,8 @@ bool DeckBuilder::push_side(const CardDataC* pointer, int seq, bool forced) {
 		container.insert(container.begin() + seq, pointer);
 	else
 		container.push_back(pointer);
+	if(!forced)
+		fino::SonidoUltra("card_place", 45.f);
 	GetHoveredCard();
 	RefreshLimitationStatusOnAdded(pointer, DeckType::SIDE);
 	return true;
@@ -1726,6 +1734,7 @@ void DeckBuilder::pop_main(int seq) {
 	auto it = container.begin() + seq;
 	auto pcard = *it;
 	container.erase(it);
+	fino::SonidoUltra("card_remove", 45.f);
 	GetHoveredCard();
 	RefreshLimitationStatusOnRemoved(pcard, DeckType::MAIN);
 }
@@ -1734,6 +1743,7 @@ void DeckBuilder::pop_extra(int seq) {
 	auto it = container.begin() + seq;
 	auto pcard = *it;
 	container.erase(it);
+	fino::SonidoUltra("card_remove", 45.f);
 	GetHoveredCard();
 	RefreshLimitationStatusOnRemoved(pcard, DeckType::EXTRA);
 }
@@ -1742,6 +1752,7 @@ void DeckBuilder::pop_side(int seq) {
 	auto it = container.begin() + seq;
 	auto pcard = *it;
 	container.erase(it);
+	fino::SonidoUltra("card_remove", 45.f);
 	GetHoveredCard();
 	RefreshLimitationStatusOnRemoved(pcard, DeckType::SIDE);
 }

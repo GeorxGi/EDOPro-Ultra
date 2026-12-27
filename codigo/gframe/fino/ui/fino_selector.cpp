@@ -449,6 +449,8 @@ void DibujarLista(int lista, irr::gui::CGUIImageButton* const* btns, const std::
 	// Las cartas que se deslizan se recortan limpiamente en los bordes de la bandeja
 	recorte_x0 = trayX0 + 1.f;
 	recorte_x1 = trayX1 - 1.f;
+	const auto mPos = g->device->getCursorControl()->getPosition();
+	const ClientCard* hovCard = nullptr;
 	const int base = (int)std::floor(E.vis);
 	for(int k = base - 1; k <= base + 6; ++k) {
 		if(k < 0 || k >= n || !cartas[k])
@@ -458,7 +460,16 @@ void DibujarLista(int lista, irr::gui::CGUIImageButton* const* btns, const std::
 		if(a <= 0.01f)
 			continue;
 		const float x = x0 + rel * paso;
-		CartaLista3D(lista, irr::core::rectf(x, y0, x + w, y0 + h), cartas[k], conti, dt, alfa * a, quieta);
+		const irr::core::rectf rc(x, y0, x + w, y0 + h);
+		if(quieta && alfa > 0.5f && rc.isPointInside(irr::core::vector2df((float)mPos.X, (float)mPos.Y)))
+			hovCard = cartas[k];
+		CartaLista3D(lista, rc, cartas[k], conti, dt, alfa * a, quieta);
+	}
+	static const ClientCard* ultHovLista[2] = { nullptr, nullptr };
+	if(hovCard != ultHovLista[lista]) {
+		if(hovCard && alfa > 0.6f)
+			SonidoUltra("card_hover", 55.f);
+		ultHovLista[lista] = hovCard;
 	}
 	recorte_x0 = -1e9f;
 	recorte_x1 = 1e9f;
@@ -519,7 +530,7 @@ bool CerrarSelectorConEsc() {
 
 		if(lista == 1) {
 			// wCardDisplay: visor de Extra Deck / Cementerio / Destierro / Mazo (siempre cerrable)
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 			g->HideElement(g->wCardDisplay);
 			return true;
 		}
@@ -527,7 +538,7 @@ bool CerrarSelectorConEsc() {
 		// wCardSelect: cerrar o cancelar segun el tipo de mensaje del duelo sin romper el protocolo
 		g->stCardListTip->setVisible(false);
 		if(g->dInfo.isReplay) {
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 			g->HideElement(g->wCardSelect);
 			return true;
 		}
@@ -535,17 +546,17 @@ bool CerrarSelectorConEsc() {
 		case MSG_WAITING:
 		case MSG_SELECT_IDLECMD:
 		case MSG_SELECT_BATTLECMD:
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 			g->dField.CancelOrFinish();
 			return true;
 		case MSG_CONFIRM_CARDS:
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 			g->HideElement(g->wCardSelect);
 			g->actionSignal.Set();
 			return true;
 		case MSG_SELECT_CHAIN:
 			if(!g->dField.chain_forced) {
-				SonidoMomento("boton_raton");
+				if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 				g->HideElement(g->wCardSelect);
 				g->dField.ShowCancelOrFinishButton(1);
 			}
@@ -553,24 +564,24 @@ bool CerrarSelectorConEsc() {
 		case MSG_SELECT_CARD:
 		case MSG_SELECT_TRIBUTE:
 			if(g->dField.selected_cards.empty() && g->dField.select_cancelable) {
-				SonidoMomento("boton_raton");
+				if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 				g->dField.CancelOrFinish();
 			}
 			return true;
 		case MSG_SELECT_UNSELECT_CARD:
 			if(g->dField.select_cancelable) {
-				SonidoMomento("boton_raton");
+				if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 				g->dField.CancelOrFinish();
 			}
 			return true;
 		case MSG_SORT_CHAIN:
 		case MSG_SORT_CARD:
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 			g->dField.CancelOrFinish();
 			return true;
 		default:
 			if(g->btnSelectOK && g->btnSelectOK->isVisible()) {
-				SonidoMomento("boton_raton");
+				if(!SonidoUltra("ui_cancel", 55.f)) SonidoMomento("boton_raton");
 				g->HideElement(g->wCardSelect);
 			}
 			return true;

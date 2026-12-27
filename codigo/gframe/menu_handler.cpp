@@ -96,6 +96,8 @@ bool MenuHandler::OnEvent(const irr::SEvent& event) {
 		return true;
 	if(fino::FileSaveEvent(event))
 		return true;
+	if(fino::LobbyEvent(event))
+		return true;
 	if(fino::ServerEvent(event))
 		return true;
 	if(fino::MainMenuEvent(event))

@@ -20,8 +20,9 @@ struct Particula {
 struct Estado {
 	bool activo = false;
 	bool grande = false;
-	bool explota = false; // aterriza con explosion (Extra Deck o 3000+)
-	bool extra = false; // viene del Extra Deck: el tablero tiembla
+	bool explota = false; // aterriza con explosion (Extra Deck, Ritual o 3000+)
+	bool extra = false;   // Extra Deck / Ritual: el tablero tiembla
+	int mecanica = 0;     // 0=Boss Oro, 1=Fusion, 2=Sincro, 3=Xyz, 4=Link, 5=Ritual
 	Summon tipo = Summon::NORMAL;
 	ClientCard* carta = nullptr;
 	uint32_t code = 0;
@@ -30,8 +31,9 @@ struct Estado {
 	float t_impacto = 0; // momento real del golpe
 	bool oculta = false;
 	vector2df impacto_centro;
+	irr::core::vector3df impacto_mundo{ FIELD_X, 0.f, 0.f };
 	float impacto_tam = 0; // alto de la carta en pantalla al caer
-	SColor tinte{ 255, 255, 205, 90 };
+	SColor tinte{ 255, 255, 208, 86 };
 	// sacudida de camara
 	float sacudida = 0, sacudida_dur = 0, sacudida_fuerza = 0;
 	bool camara_guardada = false;
@@ -309,6 +311,17 @@ void Fuentes(float H) {
 	if(!fStats) fStats = mainGame->textFont;
 }
 
+const wchar_t* EtiquetaMecanicaInvocacion(int mec) {
+	switch(mec) {
+	case 1: return Tr(L"FUSION SUMMON", L"INVOCACIÓN POR FUSIÓN");
+	case 2: return Tr(L"SYNCHRO SUMMON", L"INVOCACIÓN POR SINCRONÍA");
+	case 3: return Tr(L"XYZ SUMMON", L"INVOCACIÓN XYZ");
+	case 4: return Tr(L"LINK SUMMON", L"INVOCACIÓN POR ENLACE");
+	case 5: return Tr(L"RITUAL SUMMON", L"INVOCACIÓN DE RITUAL");
+	default: return Tr(L"BOSS SUMMON", L"INVOCACIÓN JEFE");
+	}
+}
+
 void DibujarFranja(vector2df centro, float ancho, float alto, float aparecer) {
 	Fuentes(mainGame->driver->getScreenSize().Height);
 	const auto* datos = gDataManager->GetCardData(E.code);
@@ -317,29 +330,37 @@ void DibujarFranja(vector2df centro, float ancho, float alto, float aparecer) {
 		return;
 	const int x0 = (int)(centro.X - ancho / 2 * easeOutCubic(a)), x1 = (int)(centro.X + ancho / 2 * easeOutCubic(a));
 	const int y0 = (int)(centro.Y - alto / 2), y1 = (int)(centro.Y + alto / 2);
-	Rect3((float)x0, (float)y0, (float)x1, (float)y1, SColor(0, 18, 28, 52), SColor((irr::u32)(230 * a), 18, 28, 52));
-	Rect3((float)x0, (float)y0, (float)x1, y0 + 2.f, SColor(0, 255, 210, 110), SColor((irr::u32)(255 * a), 255, 210, 110));
-	Rect3((float)x0, y1 - 2.f, (float)x1, (float)y1, SColor(0, 255, 210, 110), SColor((irr::u32)(255 * a), 255, 210, 110));
-	if(a < 0.6f)
+	const SColor cBar(0, E.tinte.getRed(), E.tinte.getGreen(), E.tinte.getBlue());
+	const SColor cBarMid((irr::u32)(255 * a), E.tinte.getRed(), E.tinte.getGreen(), E.tinte.getBlue());
+	Rect3((float)x0, (float)y0, (float)x1, (float)y1, SColor(0, 10, 14, 28), SColor((irr::u32)(218 * a), 10, 14, 28));
+	Rect3((float)x0, (float)y0, (float)x1, y0 + 2.f, cBar, cBarMid);
+	Rect3((float)x0, y1 - 2.f, (float)x1, (float)y1, cBar, cBarMid);
+	if(a < 0.55f)
 		return;
-	const float ta = clamp01((a - 0.6f) / 0.4f);
+	const float ta = clamp01((a - 0.55f) / 0.45f);
+	// Etiqueta luminosa de la mecanica (Fusion / Sincro / Xyz / Link / Ritual / Jefe)
+	if(fMini) {
+		const std::wstring mecTxt = EtiquetaMecanicaInvocacion(E.mecanica);
+		const irr::core::recti rMec(x0, y0 + (int)(alto * 0.04f), x1, y0 + (int)(alto * 0.25f));
+		Texto(fMini, mecTxt, rMec, escala(E.tinte, ta), true);
+	}
 	const auto nombre = gDataManager->GetName(E.code);
 	irr::core::stringw txt(nombre.data(), (irr::u32)nombre.size());
-	const irr::core::recti rNombre(x0, y0 + (int)(alto * 0.26f), x1, y0 + (int)(alto * 0.62f));
+	const irr::core::recti rNombre(x0, y0 + (int)(alto * 0.26f), x1, y0 + (int)(alto * 0.64f));
 	const irr::core::recti rSombra = rNombre + irr::core::vector2di(2, 2);
-	fNombre->draw(txt, rSombra, SColor((irr::u32)(200 * ta), 0, 0, 0), true, true);
-	fNombre->draw(txt, rNombre, SColor((irr::u32)(255 * ta), 255, 245, 225), true, true);
+	fNombre->draw(txt, rSombra, SColor((irr::u32)(210 * ta), 0, 0, 0), true, true);
+	fNombre->draw(txt, rNombre, SColor((irr::u32)(255 * ta), 255, 248, 232), true, true);
 	if(!datos)
 		return;
 	// estrellas / rango / link
 	const bool link = datos->type & TYPE_LINK;
 	const int nivel = link ? 0 : (int)(datos->level & 0xff);
-	const float paso = alto * 0.2f;
+	const float paso = alto * 0.16f;
 	for(int i = 0; i < nivel && i < 13; ++i) {
-		const vector2df p{ centro.X + (i - (nivel - 1) / 2.f) * paso, y0 + alto * 0.13f };
-		const SColor c = (datos->type & TYPE_XYZ) ? SColor(255, 200, 200, 220) : SColor(255, 255, 196, 70);
-		Brillo(p, paso * 1.9f, escala(c, ta * 0.9f));
-		Brillo(p, paso * 0.8f, escala(SColor(255, 255, 255, 255), ta));
+		const vector2df p{ centro.X + (i - (nivel - 1) / 2.f) * paso, y0 + alto * 0.69f };
+		const SColor c = (datos->type & TYPE_XYZ) ? SColor(255, 255, 206, 86) : ((datos->type & TYPE_SYNCHRO) ? SColor(255, 130, 250, 190) : SColor(255, 255, 196, 70));
+		Brillo(p, paso * 1.7f, escala(c, ta * 0.85f));
+		Brillo(p, paso * 0.7f, escala(SColor(255, 255, 255, 255), ta));
 	}
 	irr::core::stringw stats;
 	auto num = [](int32_t v) { return v < 0 ? irr::core::stringw(L"?") : irr::core::stringw(v); };
@@ -347,9 +368,9 @@ void DibujarFranja(vector2df centro, float ancho, float alto, float aparecer) {
 		stats = irr::core::stringw(L"LINK-") + irr::core::stringw(datos->level & 0xff) + L"   ATK " + num(datos->attack);
 	else if(datos->type & TYPE_MONSTER)
 		stats = irr::core::stringw(L"ATK ") + num(datos->attack) + L"   DEF " + num(datos->defense);
-	const irr::core::recti rStats(x0, y0 + (int)(alto * 0.68f), x1, y1 - 4);
+	const irr::core::recti rStats(x0, y0 + (int)(alto * 0.76f), x1, y1 - 3);
 	fStats->draw(stats, rStats + irr::core::vector2di(1, 1), SColor((irr::u32)(200 * ta), 0, 0, 0), true, true);
-	fStats->draw(stats, rStats, SColor((irr::u32)(255 * ta), 170, 215, 255), true, true);
+	fStats->draw(stats, rStats, SColor((irr::u32)(255 * ta), 196, 228, 255), true, true);
 }
 
 struct { float ms = 0; int frames = 0; float peor = 0; } medida;
@@ -388,20 +409,20 @@ void Capturar(const wchar_t* etiqueta) {
 
 } // namespace
 
-// invocaciones "grandes" (del Extra, de sacrificio o nivel 7+): llevan la animacion larga
-// el sonido de explosion es solo para los del Extra Deck o con 3000 de ATK o mas
+// invocaciones "grandes" (Extra Deck, Ritual, sacrificio o nivel 7+): llevan la animacion cinematografica
+// el sonido de explosion es para Extra Deck, Ritual o con 3000+ ATK
 bool InvocacionExplota(uint32_t code) {
 	const auto* d = gDataManager->GetCardData(code);
 	if(!d || !(d->type & TYPE_MONSTER) || (d->type & TYPE_TOKEN))
 		return false;
-	return (d->type & (TYPE_FUSION | TYPE_SYNCHRO | TYPE_XYZ | TYPE_LINK)) || (int32_t)d->attack >= 3000;
+	return (d->type & (TYPE_FUSION | TYPE_SYNCHRO | TYPE_XYZ | TYPE_LINK | TYPE_RITUAL)) || (int32_t)d->attack >= 3000;
 }
 
 bool InvocacionGrande(uint32_t code, bool normal) {
 	const auto* datos = gDataManager->GetCardData(code);
 	if(!datos || !(datos->type & TYPE_MONSTER) || (datos->type & TYPE_TOKEN))
 		return false;
-	const bool extra = datos->type & (TYPE_FUSION | TYPE_SYNCHRO | TYPE_XYZ | TYPE_LINK);
+	const bool extra = datos->type & (TYPE_FUSION | TYPE_SYNCHRO | TYPE_XYZ | TYPE_LINK | TYPE_RITUAL);
 	return extra || (int)(datos->level & 0xff) >= (normal ? 5 : 7);
 }
 
@@ -421,7 +442,7 @@ int StartSummon(ClientCard* pcard, uint32_t code, Summon tipo) {
 	const auto* datos = gDataManager->GetCardData(code);
 	bool grande = false, es_extra = false;
 	if(datos && (datos->type & TYPE_MONSTER) && !(datos->type & TYPE_TOKEN)) {
-		const bool extra = datos->type & (TYPE_FUSION | TYPE_SYNCHRO | TYPE_XYZ | TYPE_LINK);
+		const bool extra = datos->type & (TYPE_FUSION | TYPE_SYNCHRO | TYPE_XYZ | TYPE_LINK | TYPE_RITUAL);
 		const int nivel = (int)(datos->level & 0xff);
 		grande = extra || nivel >= (tipo == Summon::NORMAL ? 5 : 7);
 		es_extra = extra;
@@ -430,6 +451,8 @@ int StartSummon(ClientCard* pcard, uint32_t code, Summon tipo) {
 		mainGame->camera->setPosition(E.cam_pos);
 		mainGame->camera->setTarget(E.cam_obj);
 		mainGame->camera->setUpVector(E.cam_arriba);
+		mainGame->camera->updateAbsolutePosition();
+		mainGame->camera->render();
 	}
 	auto particulas = std::move(E.particulas);
 	E = Estado{};
@@ -443,11 +466,26 @@ int StartSummon(ClientCard* pcard, uint32_t code, Summon tipo) {
 	E.carta = pcard;
 	E.code = code;
 	E.oculta = grande;
+	E.impacto_mundo = pcard->curPos;
+	E.mecanica = 0;
+	E.tinte = SColor(255, 255, 208, 86);
 	if(datos) {
-		if(datos->type & TYPE_FUSION) E.tinte = SColor(255, 205, 120, 255);
-		else if(datos->type & TYPE_SYNCHRO) E.tinte = SColor(255, 235, 240, 255);
-		else if(datos->type & TYPE_XYZ) E.tinte = SColor(255, 150, 170, 255);
-		else if(datos->type & TYPE_LINK) E.tinte = SColor(255, 90, 180, 255);
+		if(datos->type & TYPE_FUSION) {
+			E.mecanica = 1;
+			E.tinte = SColor(255, 214, 114, 255);
+		} else if(datos->type & TYPE_SYNCHRO) {
+			E.mecanica = 2;
+			E.tinte = SColor(255, 110, 248, 178);
+		} else if(datos->type & TYPE_XYZ) {
+			E.mecanica = 3;
+			E.tinte = SColor(255, 255, 206, 86);
+		} else if(datos->type & TYPE_LINK) {
+			E.mecanica = 4;
+			E.tinte = SColor(255, 68, 194, 255);
+		} else if(datos->type & TYPE_RITUAL) {
+			E.mecanica = 5;
+			E.tinte = SColor(255, 96, 168, 255);
+		}
 	}
 	const float dur = grande ? GRANDE_FIN : CHICA_FIN;
 	if(_wgetenv(L"FINO_LOG")) {
@@ -487,38 +525,135 @@ bool HidesCard(const ClientCard* pcard) {
 }
 
 void DibujarCantoTablero();
+namespace {
+bool CalcularCamaraAtaque(const irr::core::vector3df& basePos, const irr::core::vector3df& baseObj,
+						  irr::core::vector3df& offPos, irr::core::vector3df& offObj, irr::core::vector3df& offUp);
+void DibujarAnillo3DTablero(const irr::core::vector3df& centro, float rInt, float rExt, float rotAng, SColor col, bool sumar);
+
+bool CalcularCamaraInvocacion(const irr::core::vector3df& basePos, const irr::core::vector3df& baseObj,
+							  irr::core::vector3df& offPos, irr::core::vector3df& offObj) {
+	if(!E.activo || !E.grande || E.t < GRANDE_CAIDA || E.t >= GRANDE_FIN)
+		return false;
+	if(gGameConfig && gGameConfig->topdown_view)
+		return false;
+	float env = 0.f;
+	if(E.t < GRANDE_IMPACTO) {
+		const float u = clamp01((E.t - GRANDE_CAIDA) / (GRANDE_IMPACTO - GRANDE_CAIDA));
+		env = easeInCubic(u);
+	} else {
+		const float u = clamp01((E.t - GRANDE_IMPACTO) / std::max(1.f, GRANDE_FIN - GRANDE_IMPACTO));
+		env = (1.f - u) * (1.f - u);
+	}
+	if(env <= 0.002f)
+		return false;
+	const float zoomMag = E.extra ? 0.12f : 0.09f;
+	const irr::core::vector3df toTarget = baseObj - basePos;
+	offPos = toTarget * (zoomMag * env);
+	offPos.Z -= 0.65f * env;
+	offPos.X += (E.impacto_mundo.X - baseObj.X) * 0.22f * env;
+	offObj = (E.impacto_mundo - baseObj) * (0.28f * env);
+	return true;
+}
+
+// Portal 3D de invocacion sobre la casilla de destino + anillos 3D expansivos al aterrizar
+void DibujarPortalInvocacion3D() {
+	if(!E.activo && !(E.impacto_hecho && E.impacto_tam > 0.f))
+		return;
+	if(E.carta)
+		E.impacto_mundo = E.carta->curPos;
+	const irr::core::vector3df base(E.impacto_mundo.X, E.impacto_mundo.Y, 0.04f);
+	const float seg = TiempoSegundos();
+
+	// 1) Portal 3D de anticipacion mientras la carta Boss se presenta y cae hacia su zona
+	if(E.activo && E.grande && !E.impacto_hecho) {
+		const float ent = clamp01(E.t / 320.f);
+		const float plunge = clamp01((E.t - GRANDE_CAIDA) / std::max(1.f, GRANDE_IMPACTO - GRANDE_CAIDA));
+		const float rad = (0.78f + 0.10f * std::sin(seg * 5.2f)) * (1.f - 0.35f * plunge) * easeOutCubic(ent);
+		const float a = ent * (0.75f + 0.25f * plunge);
+		DibujarAnillo3DTablero(base, rad * 0.84f, rad, seg * (2.6f + 4.5f * plunge), escala(E.tinte, 0.85f * a), true);
+		DibujarAnillo3DTablero(base, rad * 0.48f, rad * 0.58f, -seg * (4.0f + 6.0f * plunge), escala(SColor(255, 255, 250, 236), 0.72f * a), true);
+		// Columna vertical translúcida de luz sobre la casilla destino
+		const vector2df pBot = Pantalla(base);
+		const vector2df pTop = Pantalla(base + irr::core::vector3df(0.f, 0.f, 3.4f));
+		const float colW = (float)mainGame->driver->getScreenSize().Height * (0.045f + 0.025f * plunge);
+		const vector2df q[4] = {
+			{ pTop.X - colW * 0.55f, pTop.Y }, { pTop.X + colW * 0.55f, pTop.Y },
+			{ pBot.X - colW, pBot.Y },         { pBot.X + colW, pBot.Y }
+		};
+		const SColor cTop(0, E.tinte.getRed(), E.tinte.getGreen(), E.tinte.getBlue());
+		const SColor cBot = escala(E.tinte, 0.48f * a);
+		const SColor cols[4] = { cTop, cTop, cBot, cBot };
+		Quad4(tBlanco, q, cols, true);
+	}
+
+	// 2) Anillos expansivos 3D sobre el plano del tablero al aterrizar
+	if(E.impacto_hecho && E.impacto_tam > 0.f) {
+		const float u = E.t - E.t_impacto;
+		if(u >= 0.f && u < 720.f) {
+			const float k = clamp01(u / 680.f);
+			const float rMax = E.grande ? (E.extra ? 3.25f : 2.65f) : 1.55f;
+			const float rExt = 0.42f + rMax * easeOutCubic(k);
+			const float rInt = std::max(0.05f, rExt - (E.grande ? 0.28f : 0.16f) * (1.f - 0.55f * k));
+			DibujarAnillo3DTablero(base, rInt, rExt, seg * 1.5f, escala(E.tinte, (1.f - k) * 0.92f), true);
+			if(E.grande && u > 55.f) {
+				const float k2 = clamp01((u - 55.f) / 600.f);
+				const float r2 = 0.28f + (rMax * 0.72f) * easeOutCubic(k2);
+				const float r2i = std::max(0.04f, r2 - 0.16f * (1.f - 0.5f * k2));
+				DibujarAnillo3DTablero(base, r2i, r2, -seg * 2.2f, escala(SColor(255, 255, 252, 240), (1.f - k2) * 0.75f), true);
+			}
+		}
+	}
+}
+}
 
 void Before3D() {
-	DibujarCantoTablero();
 	auto cam = mainGame->camera;
-	if(!cam)
-		return;
-	if(E.sacudida_dur > 0 && E.sacudida < E.sacudida_dur) {
-		if(!E.camara_guardada) {
-			E.cam_pos = cam->getPosition();
-			E.cam_obj = cam->getTarget();
-			E.cam_arriba = cam->getUpVector();
-			E.camara_guardada = true;
+	if(cam) {
+		const bool sacude = (E.sacudida_dur > 0 && E.sacudida < E.sacudida_dur);
+		irr::core::vector3df basePos = E.camara_guardada ? E.cam_pos : cam->getPosition();
+		irr::core::vector3df baseObj = E.camara_guardada ? E.cam_obj : cam->getTarget();
+		irr::core::vector3df baseUp = E.camara_guardada ? E.cam_arriba : cam->getUpVector();
+
+		irr::core::vector3df atkPos(0.f, 0.f, 0.f), atkObj(0.f, 0.f, 0.f), atkUp(0.f, 0.f, 0.f);
+		const bool camAtk = CalcularCamaraAtaque(basePos, baseObj, atkPos, atkObj, atkUp);
+		irr::core::vector3df invPos(0.f, 0.f, 0.f), invObj(0.f, 0.f, 0.f);
+		const bool camInv = !camAtk && CalcularCamaraInvocacion(basePos, baseObj, invPos, invObj);
+
+		if(sacude || camAtk || camInv) {
+			if(!E.camara_guardada) {
+				E.cam_pos = basePos;
+				E.cam_obj = baseObj;
+				E.cam_arriba = baseUp;
+				E.camara_guardada = true;
+			}
+			irr::core::vector3df shPos(0.f, 0.f, 0.f), shObj(0.f, 0.f, 0.f), shUp(0.f, 0.f, 0.f);
+			if(sacude) {
+				E.sacudida += (float)mainGame->delta_time;
+				const float s = E.sacudida / 1000.f;
+				const float k = E.sacudida_fuerza * std::exp(-s / 0.16f);
+				const float pi2 = irr::core::PI * 2;
+				shPos = irr::core::vector3df(std::sin(pi2 * 7.f * s) * k * 0.45f,
+											 std::sin(pi2 * 5.3f * s + 1.f) * k * 0.35f,
+											 -std::fabs(std::cos(pi2 * 8.5f * s)) * k);
+				shObj = shPos * 0.4f + irr::core::vector3df(std::sin(pi2 * 6.f * s + 0.5f) * k * 0.25f, 0.f, std::sin(pi2 * 9.f * s) * k * 0.3f);
+				shUp = irr::core::vector3df(std::sin(pi2 * 6.5f * s) * k * 0.12f, 0.f, 0.f);
+			}
+			cam->setPosition(E.cam_pos + atkPos + invPos + shPos);
+			cam->setTarget(E.cam_obj + atkObj + invObj + shObj);
+			cam->setUpVector(E.cam_arriba + atkUp + shUp);
+			cam->updateAbsolutePosition();
+			cam->render();
+		} else if(E.camara_guardada) {
+			cam->setPosition(E.cam_pos);
+			cam->setTarget(E.cam_obj);
+			cam->setUpVector(E.cam_arriba);
+			cam->updateAbsolutePosition();
+			cam->render();
+			E.camara_guardada = false;
+			E.sacudida_dur = 0;
 		}
-		E.sacudida += (float)mainGame->delta_time;
-		const float s = E.sacudida / 1000.f;
-		// tambaleo amortiguado: golpe fuerte al inicio que se va calmando
-		const float k = E.sacudida_fuerza * std::exp(-s / 0.16f);
-		const float pi2 = irr::core::PI * 2;
-		const irr::core::vector3df off(std::sin(pi2 * 7.f * s) * k * 0.45f,
-									   std::sin(pi2 * 5.3f * s + 1.f) * k * 0.35f,
-									   -std::fabs(std::cos(pi2 * 8.5f * s)) * k);
-		const irr::core::vector3df mira(std::sin(pi2 * 6.f * s + 0.5f) * k * 0.25f, 0, std::sin(pi2 * 9.f * s) * k * 0.3f);
-		cam->setPosition(E.cam_pos + off);
-		cam->setTarget(E.cam_obj + off * 0.4f + mira);
-		cam->setUpVector(E.cam_arriba + irr::core::vector3df(std::sin(pi2 * 6.5f * s) * k * 0.12f, 0, 0));
-	} else if(E.camara_guardada) {
-		cam->setPosition(E.cam_pos);
-		cam->setTarget(E.cam_obj);
-		cam->setUpVector(E.cam_arriba);
-		E.camara_guardada = false;
-		E.sacudida_dur = 0;
 	}
+	DibujarCantoTablero();
 }
 
 // Dibuja el grosor del tablero (cantos metalicos) para que se vea como una plancha 3D.
@@ -616,75 +751,92 @@ void Draw2D() {
 		if(E.grande) {
 			const float alto = H * 0.50f, ancho = alto * CARD_IMG_WIDTH / (float)CARD_IMG_HEIGHT;
 			const vector2df centro{ W * 0.5f, H * 0.39f };
-			// oscurecer el fondo
-			float oscuro = 0;
-			if(t < GRANDE_ENTRA) oscuro = t / GRANDE_ENTRA;
-			else if(t < GRANDE_CAIDA) oscuro = 1;
-			else oscuro = 1 - clamp01((t - GRANDE_CAIDA) / (GRANDE_IMPACTO - GRANDE_CAIDA));
-			if(oscuro > 0)
-				driver->draw2DRectangle(SColor((irr::u32)(170 * oscuro), 4, 6, 14), irr::core::recti(0, 0, (int)W, (int)H));
-			// rayo divino marcando la zona donde va a caer
-			vector2df esq[4];
-			SColor ccarta(255, 255, 255, 255);
+			const float tSec = TiempoSegundos();
+			const float burstFlash = (t < 380.f) ? std::pow(1.f - t / 380.f, 1.5f) : 0.f;
+			float oscuro = 0.f;
+			if(t < GRANDE_ENTRA) oscuro = easeOutCubic(clamp01(t / GRANDE_ENTRA));
+			else if(t < GRANDE_CAIDA) oscuro = 1.f;
+			else oscuro = 1.f - clamp01((t - GRANDE_CAIDA) / (GRANDE_IMPACTO - GRANDE_CAIDA));
+
+			// 1) Fondo GPU por mecanica (Fusion / Sincro / Xyz / Link / Ritual / Boss Oro) con fallback clasico
+			bool fondoGPU = false;
+			if(oscuro > 0.005f && (!gGameConfig || gGameConfig->ultra_duel_vfx)) {
+				fondoGPU = shaders::DrawSummonBackdrop(
+					driver, E.mecanica, tSec,
+					centro.X / std::max(1.f, W), centro.Y / std::max(1.f, H),
+					oscuro, burstFlash, oscuro * 0.82f, E.tinte);
+			}
+			if(!fondoGPU && oscuro > 0.f) {
+				driver->draw2DRectangle(SColor((irr::u32)(172 * oscuro), 4, 6, 14), irr::core::recti(0, 0, (int)W, (int)H));
+				if(t < GRANDE_CAIDA) {
+					const float rayos = clamp01(t / 400.f);
+					const float diag = std::sqrt(W * W + H * H);
+					for(int i = 0; i < 7; ++i) {
+						const float ang = i * irr::core::PI / 7 + t / 1000.f * 0.3f;
+						const float ancho_r = alto * ((i % 2) ? 0.10f : 0.16f);
+						QuadRotado(tRayo, centro, ancho_r, diag * 2.2f, ang, escala(E.tinte, 0.30f * rayos), true);
+					}
+					Brillo(centro, alto * 1.6f, escala(E.tinte, 0.55f * rayos));
+				}
+			}
+
+			// Foil asignado por mecanica para que cada Boss brille en 3D real
+			static constexpr int kFoilPorMecanica[6] = { 5, 0, 2, 4, 1, 3 };
+			const int foilIdx = kFoilPorMecanica[std::max(0, std::min(5, E.mecanica))];
+
 			if(t < GRANDE_CAIDA) {
 				const float e = clamp01(t / GRANDE_ENTRA);
-				const float s = 0.55f + 0.45f * easeOutBack(e);
-				const float flota = std::sin(t / 1000.f * 2.6f) * H * 0.008f;
-				const float giro = (1 - easeOutCubic(e)) * -0.14f + std::sin(t / 1000.f * 1.7f) * 0.012f;
-				const float inclinar = (1 - easeOutCubic(e)) * 0.35f + std::sin(t / 1000.f * 2.1f) * 0.04f;
+				const float sc = 0.52f + 0.48f * easeOutBack(e);
+				const float flota = std::sin(t / 1000.f * 2.7f) * H * 0.009f;
 				const vector2df c{ centro.X, centro.Y + flota };
-				// rayos girando detras
-				const float rayos = clamp01(t / 400.f);
-				const float diag = std::sqrt(W * W + H * H);
-				for(int i = 0; i < 7; ++i) {
-					const float ang = i * irr::core::PI / 7 + t / 1000.f * 0.3f;
-					const float ancho_r = alto * ((i % 2) ? 0.10f : 0.16f);
-					QuadRotado(tRayo, c, ancho_r, diag * 2.2f, ang, escala(E.tinte, 0.30f * rayos), true);
-				}
-				Brillo(c, diag * 1.1f, escala(E.tinte, 0.30f * rayos));
-				Brillo(c, alto * 1.5f, escala(E.tinte, 0.55f * rayos));
+				const float cardAlpha = clamp01(e * 1.75f);
+
 				EmitirMotas(c, ancho, alto, dt);
-				EsquinasRect(c, ancho * s, alto * s, giro, inclinar, esq);
-				ccarta = SColor((irr::u32)(255 * clamp01(e * 1.6f)), 255, 255, 255);
-				// destello al aparecer
-				if(t < 380.f)
-					Brillo(c, alto * 2.2f, escala(SColor(255, 255, 255, 255), 1 - t / 380.f));
+
+				// Carta Boss en 3D real con shader GPU + foil holografico + giro heroico de entrada
+				Holo H3D{};
+				const float spinIn = 1.f - easeOutCubic(e);
+				H3D.ty = -0.74f * spinIn + std::sin(t / 1000.f * 2.1f) * 0.14f;
+				H3D.tx = 0.26f * spinIn + std::sin(t / 1000.f * 2.6f) * 0.065f;
+				H3D.lx = 0.5f + 0.42f * std::sin(t / 1000.f * 2.4f - 0.8f);
+				H3D.ly = 0.38f + 0.22f * std::cos(t / 1000.f * 1.9f);
+				H3D.lift = 1.f;
+				giro_carta = -0.14f * spinIn + std::sin(t / 1000.f * 1.7f) * 0.014f;
+				DibujarCarta3D(cardtxt, H3D, c.X, c.Y, ancho * sc, alto * sc, true, cardAlpha, true, foilIdx);
+				giro_carta = 0.f;
+
+				if(burstFlash > 0.01f)
+					Brillo(c, alto * 2.1f, escala(SColor(255, 255, 252, 240), burstFlash * 0.72f));
 			} else if(t < GRANDE_IMPACTO && hay_campo) {
-				// anticipacion: se encoge y sube un poco; luego cae acelerando (peso)
-				vector2df inicio[4];
-				EsquinasRect(centro, ancho, alto, 0, 0, inicio);
-				const float tAnt = 200.f;
+				// Anticipacion 3D: se levanta e inclina atras antes de caer acelerando sobre su casilla
+				const float tAnt = 175.f;
 				const float u = t - GRANDE_CAIDA;
 				if(u < tAnt) {
 					const float k = easeInOutSine(u / tAnt);
-					EsquinasRect({ centro.X, centro.Y - H * 0.035f * k }, ancho * (1 - 0.12f * k), alto * (1 - 0.12f * k), 0.05f * k, 0, esq);
+					const float sc = 1.f - 0.11f * k;
+					Holo H3D{};
+					H3D.tx = 0.30f * k;
+					H3D.ty = 0.12f * k;
+					H3D.lx = 0.5f + 0.25f * k;
+					H3D.ly = 0.30f;
+					H3D.lift = 1.f;
+					giro_carta = 0.05f * k;
+					DibujarCarta3D(cardtxt, H3D, centro.X, centro.Y - H * 0.038f * k, ancho * sc, alto * sc, true, 1.f, true, foilIdx);
+					giro_carta = 0.f;
 				} else {
-					vector2df desde[4];
-					EsquinasRect({ centro.X, centro.Y - H * 0.035f }, ancho * 0.88f, alto * 0.88f, 0.05f, 0, desde);
+					vector2df desde[4], esq[4];
+					EsquinasRect({ centro.X, centro.Y - H * 0.038f }, ancho * 0.89f, alto * 0.89f, 0.05f, 0.f, desde);
 					const float k = easeInCubic(clamp01((u - tAnt) / (GRANDE_IMPACTO - GRANDE_CAIDA - tAnt)));
 					for(int i = 0; i < 4; ++i)
 						esq[i] = desde[i] + (campo[i] - desde[i]) * k;
-					// estela
 					const vector2df c = Centro(esq);
-					Brillo(c, (esq[3] - esq[0]).getLength() * 1.3f, escala(E.tinte, 0.5f * k));
-				}
-			}
-			if(t < GRANDE_IMPACTO && (t < GRANDE_CAIDA || hay_campo)) {
-				Quad(cardtxt, esq, ccarta, false);
-				if(t < GRANDE_CAIDA) {
-					// barrido de luz sobre la carta
-					const float barrido = std::fmod(t, 1500.f) / 1500.f;
-					if(barrido < 0.45f) {
-						const float b = barrido / 0.45f;
-						const vector2df c = Centro(esq);
-						QuadRotado(tRayo, { c.X - ancho * 0.7f + ancho * 1.4f * b, c.Y }, ancho * 0.35f, alto * 1.25f, 0.35f,
-								   escala(SColor(255, 255, 255, 255), 0.35f * std::sin(b * irr::core::PI)), true);
-					}
+					Brillo(c, (esq[3] - esq[0]).getLength() * 1.45f, escala(E.tinte, 0.62f * k));
+					Quad(cardtxt, esq, SColor(255, 255, 255, 255), false);
 				}
 			}
 			if(t < GRANDE_CAIDA + 120.f) {
-				const float ap = clamp01((t - 220.f) / 380.f) * (1 - clamp01((t - GRANDE_CAIDA) / 120.f));
-				DibujarFranja({ W * 0.5f, centro.Y + alto * 0.5f + H * 0.1f }, W * 0.6f, H * 0.15f, ap);
+				const float ap = clamp01((t - 200.f) / 360.f) * (1.f - clamp01((t - GRANDE_CAIDA) / 120.f));
+				DibujarFranja({ W * 0.5f, centro.Y + alto * 0.5f + H * 0.105f }, W * 0.62f, H * 0.165f, ap);
 			}
 			if(t >= GRANDE_IMPACTO && !E.impacto_hecho) {
 				if(hay_campo)
@@ -708,32 +860,22 @@ void Draw2D() {
 				Terminar();
 		}
 	}
-	// impacto: destello + aro + rayos
+	// impacto: destello radial + rayos estelares (los aros 3D en el tablero los dibuja DibujarPortalInvocacion3D)
 	if(E.impacto_hecho && E.impacto_tam > 0) {
 		const float u = E.t - E.t_impacto;
 		const float A = E.impacto_tam;
 		const vector2df c = E.impacto_centro;
-		if(u < 700.f) {
-			const float k = clamp01(u / 650.f);
-			const float r = A * (0.5f + (E.grande ? 2.6f : 1.6f) * easeOutCubic(k));
-			QuadRotado(tAnillo, c, r * 2, r * 1.25f, 0, escala(E.tinte, 1 - k), true);
-			if(E.grande && u > 80.f) {
-				const float k2 = clamp01((u - 80.f) / 600.f);
-				const float r2 = A * (0.3f + 1.8f * easeOutCubic(k2));
-				QuadRotado(tAnillo, c, r2 * 2, r2 * 1.25f, 0, escala(SColor(255, 255, 255, 255), 0.6f * (1 - k2)), true);
-			}
-		}
 		if(u < 420.f) {
 			const float k = clamp01(u / 420.f);
-			Brillo(c, A * (E.grande ? 3.2f : 2.0f) * (0.7f + 0.3f * k), escala(SColor(255, 255, 250, 225), 1 - k));
-			Brillo(c, A * 1.4f, escala(E.tinte, 1 - k));
+			Brillo(c, A * (E.grande ? 3.2f : 2.0f) * (0.7f + 0.3f * k), escala(SColor(255, 255, 250, 232), 1.f - k));
+			Brillo(c, A * 1.45f, escala(E.tinte, 1.f - k));
 			if(E.grande)
 				for(int i = 0; i < 12; ++i) {
 					const float ang = i * irr::core::PI * 2 / 12 + 0.2f;
 					const vector2df dir(std::sin(ang), -std::cos(ang) * 0.62f);
-					const float largo = A * (0.8f + 1.6f * easeOutCubic(k)) * ((i % 2) ? 0.7f : 1.f);
+					const float largo = A * (0.85f + 1.75f * easeOutCubic(k)) * ((i % 2) ? 0.72f : 1.f);
 					QuadRotado(tRayo, c + dir * largo * 0.5f, A * 0.16f, largo, std::atan2(dir.Y, dir.X) + irr::core::PI / 2 + irr::core::PI,
-							   escala(E.tinte, (1 - k) * 0.9f), true);
+							   escala(E.tinte, (1.f - k) * 0.92f), true);
 				}
 		}
 		if(u > 760.f && E.particulas.empty() && !E.activo)
@@ -1544,7 +1686,7 @@ bool DrawLP() {
 		// 4) Medallon exterior con halo de turno y pulso critico
 		Emblema(ex, (y0 + y1) * 0.5f, emb, rival, nombre, col, es_turno ? (0.55f + 0.45f * latido) : 0.f, v.hover, critAmp);
 
-		// 5) Numero flotante de dano/curacion con capsula de contraste
+		// 5) Numero flotante de dano/curacion directo en pantalla (sin caja ni capsula)
 		if(v.flota >= 0.f) {
 			v.flota += dt;
 			const float k = v.flota / 1450.f;
@@ -1554,15 +1696,18 @@ bool DrawLP() {
 				const float al = k < 0.10f ? (k / 0.10f) : (k > 0.72f ? (1.f - k) / 0.28f : 1.f);
 				const float sube = easeOutCubic(std::min(1.f, k * 2.1f)) * h * 0.62f;
 				const int wf = AnchoTexto(fLP, v.flota_txt);
-				const float fh = h * 0.62f;
+				const float fh = h * 0.66f;
 				const float fx = rival ? (x1 - emb - h * 0.16f - wf) : (x0 + emb + h * 0.16f);
-				const float fy = y1 + h * 0.16f + sube;
-				const float padF = h * 0.16f;
-				const SColor pillRim = v.flota_dano ? SColor(200, 255, 92, 74) : SColor(200, 92, 248, 162);
-				PillSDF(fx - padF, fy - 2.f, fx + wf + padF, fy + fh + 2.f,
-						SColor(188, 12, 14, 22), SColor(210, 8, 10, 16), pillRim, fh * 0.42f, 1.f, 0.22f, al);
-				const SColor cf = v.flota_dano ? SColor((irr::u32)(255 * al), 255, 92, 72) : SColor((irr::u32)(255 * al), 96, 255, 148);
-				Texto(fLP, v.flota_txt, irr::core::recti((int)fx, (int)fy, (int)(fx + wf + 4), (int)(fy + fh)), cf);
+				const float fy = y1 + h * 0.14f + sube;
+				const SColor glowCol = v.flota_dano ? SColor(255, 255, 56, 42) : SColor(255, 72, 245, 142);
+				Brillo({ fx + wf * 0.5f, fy + fh * 0.48f }, std::max((float)wf, fh) * 1.15f, escala(glowCol, 0.22f * al));
+				const irr::core::recti rTxt((int)fx, (int)fy, (int)(fx + wf + 6), (int)(fy + fh));
+				const irr::core::recti rShad2(rTxt.UpperLeftCorner.X + 2, rTxt.UpperLeftCorner.Y + 2, rTxt.LowerRightCorner.X + 2, rTxt.LowerRightCorner.Y + 2);
+				const irr::core::recti rShad1(rTxt.UpperLeftCorner.X + 1, rTxt.UpperLeftCorner.Y + 1, rTxt.LowerRightCorner.X + 1, rTxt.LowerRightCorner.Y + 1);
+				Texto(fLP, v.flota_txt, rShad2, SColor((irr::u32)(185 * al), 6, 6, 10));
+				Texto(fLP, v.flota_txt, rShad1, SColor((irr::u32)(220 * al), 10, 8, 14));
+				const SColor cf = v.flota_dano ? SColor((irr::u32)(255 * al), 255, 86, 66) : SColor((irr::u32)(255 * al), 96, 255, 148);
+				Texto(fLP, v.flota_txt, rTxt, cf);
 			}
 		}
 	}
@@ -1785,7 +1930,13 @@ float ArcoAltura(const ClientCard* pcard, float restante_ms) {
 	return std::sin(irr::core::PI * std::pow(clamp01(p), 0.62f)) * 1.7f;
 }
 
-namespace { void DibujarEstela(); void AvanzarAtaque(float dt); }
+namespace {
+void DibujarEstela();
+void DibujarSombraCargaAtaque();
+void DibujarVinetaGolpeDirecto(float dt);
+void AvanzarAtaque(float dt);
+void ReiniciarAtaque();
+}
 void FlechaAtaque(irr::core::vector3df desde, irr::core::vector3df hasta, float k, float alfa);
 void ExplosionEn(irr::core::vector3df pos, float tam_rel, float retraso);
 // antes de las cartas: aura de las cartas poderosas
@@ -1793,6 +1944,8 @@ void ExplosionEn(irr::core::vector3df pos, float tam_rel, float retraso);
 void AurasCampo() {
 	if(!mainGame->dInfo.isInDuel || mainGame->dInfo.isCatchingUp)
 		return;
+	DibujarSombraCargaAtaque();
+	DibujarPortalInvocacion3D();
 	const float seg = reloj / 1000.f;
 	for(int p = 0; p < 2; ++p) {
 		for(int i = 0; i < 7; ++i) {
@@ -2387,11 +2540,14 @@ void LimpiarArco(const ClientCard* c) {
 
 // despues de la interfaz: solo avanza el reloj del HUD
 void DrawHUD() {
-	if(!mainGame->dInfo.isInDuel)
+	if(!mainGame->dInfo.isInDuel) {
+		ReiniciarAtaque();
 		FinDuelo();
+	}
 	const float dt = (float)std::min<uint32_t>(mainGame->delta_time, 50);
 	reloj += dt;
 	AvanzarAtaque(dt);
+	DibujarVinetaGolpeDirecto(dt);
 	DibujarChatDuelo(dt);
 	DibujarLogDuelo(dt);
 	DibujarAjustesDuelo(dt);
@@ -2420,118 +2576,581 @@ void DrawHUD() {
 }
 
 // ---------------------------------------------------------------------------
-// Ataque: la carta se levanta, toma impulso, embiste y regresa
+// Ataque 3D estilo Master Duel: camara dinamica 3D, reticulo 3D de fijacion,
+// levantamiento + bank/pitch 3D, embestida curva con fantasmas 3D, hit-stop,
+// tajo diagonal gigante, anillo 3D en el suelo y retroceso 3D violento del defensor
 // ---------------------------------------------------------------------------
 namespace {
 struct Ataque {
 	ClientCard* carta = nullptr;
+	ClientCard* objetivo = nullptr;
 	irr::core::vector3df origen, destino;
-	float t = -1, dur = 980;
-	bool directo = false, golpe = false;
-	float pre = 0; // flecha antes de arrancar
-	bool fuerte = false; // 3000 o mas de ATK: fuego y explosiones
+	float t = -1.f, dur = 1080.f;
+	bool directo = false, golpe = false, despego = false;
+	bool rival = false;        // true si ataca el oponente
+	bool pesado = false;       // ATK >= 2500
+	bool fuerte = false;       // ATK >= 3000
+	int32_t atk = 0;
+	float tajo_t = -1.f;       // reloj del tajo luminoso + anillo 3D en impacto (ms)
+	float tajo_ang = -0.58f;   // angulo diagonal del tajo principal
+	float curve_dir = 1.f;     // lado del arco lateral de la embestida (+1 / -1)
+	float vineta_t = -1.f;     // destello carmesi en bordes al recibir ataque directo
 };
-constexpr float AT_FLECHA = 460;
+constexpr float AT_SUBE = 360.f;      // levantamiento 3D + carga + fijacion de reticulo
+constexpr float AT_CHOQUE = 560.f;    // embestida curva 3D con fantasmas de estela
+constexpr float AT_HITSTOP = 635.f;   // 75ms hit-stop fisico en el instante del golpe
+constexpr float AT_VUELVE = 770.f;    // rebote tras el impacto
+constexpr float AT_RECOIL_DUR = 560.f; // retroceso 3D violento de la carta defensora
 Ataque A;
-constexpr float AT_SUBE = 280, AT_CHOQUE = 450, AT_VUELVE = 560;
 
-// desplazamiento de la carta atacante en el instante t
-irr::core::vector3df OffsetAtaque(float t) {
+void ReiniciarAtaque() {
+	A = Ataque{};
+}
+
+// Rotacion Rodrigues en espacio de mundo alrededor de un eje unitario
+irr::core::vector3df RotarEjeMundo(const irr::core::vector3df& v, const irr::core::vector3df& u, float ang) {
+	if(std::fabs(ang) < 1e-5f)
+		return v;
+	const float c = std::cos(ang), s = std::sin(ang);
+	return v * c + u.crossProduct(v) * s + u * (u.dotProduct(v) * (1.f - c));
+}
+
+// Aplica escala local (sx, sy), rotacion en espacio de mundo (yaw sobre +Z, pitch sobre eje lateral, roll sobre dir)
+// y desplazamiento mundial 'off' sobre la matriz column-major de Irrlicht (m16)
+void AplicarTransformMundo3D(float* m16, const irr::core::vector3df& dir, const irr::core::vector3df& side,
+							 float yaw, float pitch, float roll, float sx, float sy, const irr::core::vector3df& off) {
+	const irr::core::vector3df up(0.f, 0.f, 1.f);
+	irr::core::vector3df cols[3] = {
+		{ m16[0] * sx, m16[1] * sx, m16[2] * sx },
+		{ m16[4] * sy, m16[5] * sy, m16[6] * sy },
+		{ m16[8],      m16[9],      m16[10]     }
+	};
+	for(int i = 0; i < 3; ++i) {
+		if(std::fabs(yaw) > 1e-5f)
+			cols[i] = RotarEjeMundo(cols[i], up, yaw);
+		if(std::fabs(pitch) > 1e-5f)
+			cols[i] = RotarEjeMundo(cols[i], side, pitch);
+		if(std::fabs(roll) > 1e-5f)
+			cols[i] = RotarEjeMundo(cols[i], dir, roll);
+	}
+	m16[0] = cols[0].X; m16[1] = cols[0].Y; m16[2]  = cols[0].Z;
+	m16[4] = cols[1].X; m16[5] = cols[1].Y; m16[6]  = cols[1].Z;
+	m16[8] = cols[2].X; m16[9] = cols[2].Y; m16[10] = cols[2].Z;
+	m16[12] += off.X;   m16[13] += off.Y;   m16[14] += off.Z;
+}
+
+void EjesAtaque(irr::core::vector3df& dir, irr::core::vector3df& side, float& dist) {
 	irr::core::vector3df d = A.destino - A.origen;
-	d.Z = 0;
-	const float dist = d.getLength();
-	if(dist < 0.01f)
-		return { 0, 0, 0 };
-	const irr::core::vector3df dir = d / dist;
-	const float llegar = A.directo ? dist - 0.3f : std::max(0.f, dist - 0.75f);
-	const irr::core::vector3df atras = dir * -0.35f, golpe = dir * llegar;
+	d.Z = 0.f;
+	dist = d.getLength();
+	if(dist < 0.01f) {
+		dir = irr::core::vector3df(0.f, A.rival ? 1.f : -1.f, 0.f);
+		dist = 0.01f;
+	} else {
+		dir = d / dist;
+	}
+	side = dir.crossProduct(irr::core::vector3df(0.f, 0.f, 1.f));
+	if(side.getLengthSQ() < 1e-6f)
+		side = irr::core::vector3df(-1.f, 0.f, 0.f);
+	else
+		side.normalize();
+}
+
+// Camara dinamica 3D de batalla estilo Master Duel: se acerca e inclina ligeramente durante la embestida y regresa suave
+bool CalcularCamaraAtaque(const irr::core::vector3df& basePos, const irr::core::vector3df& baseObj,
+						  irr::core::vector3df& offPos, irr::core::vector3df& offObj, irr::core::vector3df& offUp) {
+	if(!A.carta || A.t < 0.f || A.t >= A.dur)
+		return false;
+	const float t = A.t;
+	// Envolvente cinematografica: sube en carga, pico en impacto, vuelve suavemente
+	float env = 0.f;
+	if(t < AT_SUBE)
+		env = easeOutCubic(clamp01(t / AT_SUBE)) * 0.72f;
+	else if(t < AT_CHOQUE)
+		env = 0.72f + 0.28f * std::pow(clamp01((t - AT_SUBE) / (AT_CHOQUE - AT_SUBE)), 1.8f);
+	else if(t < AT_VUELVE)
+		env = 1.f;
+	else {
+		const float u = clamp01((t - AT_VUELVE) / std::max(1.f, A.dur - AT_VUELVE));
+		env = 1.f - (u < 0.5f ? 4.f * u * u * u : 1.f - std::pow(-2.f * u + 2.f, 3.f) * 0.5f);
+	}
+	if(env <= 0.002f)
+		return false;
+
+	const float zoomMag = (A.directo || A.fuerte) ? 0.18f : (A.pesado ? 0.15f : 0.12f);
+	const irr::core::vector3df midBattle = (A.origen * 0.45f + A.destino * 0.55f);
+	const irr::core::vector3df focus = (t >= AT_SUBE)
+		? (midBattle + (A.destino - midBattle) * clamp01((t - AT_SUBE) / (AT_CHOQUE - AT_SUBE)) * 0.45f)
+		: (A.origen * 0.65f + A.destino * 0.35f);
+
+	const irr::core::vector3df toTarget = (baseObj - basePos);
+	// Al recibir un ataque directo del rival, la camara retrocede un poco al golpearse
+	float hitKick = 0.f;
+	if(A.directo && A.rival && t >= AT_CHOQUE) {
+		const float u = clamp01((t - AT_CHOQUE) / 380.f);
+		hitKick = std::sin(irr::core::PI * std::pow(u, 0.55f)) * 0.95f;
+	}
+
+	const bool topdown = gGameConfig && gGameConfig->topdown_view;
+	offPos = toTarget * (zoomMag * env) - toTarget * (hitKick * 0.10f);
+	if(!topdown) {
+		// Bajar un poco la camara en Z durante el ataque exagera la perspectiva 3D sobre el tablero
+		offPos.Z -= 1.05f * env;
+		offPos.X += (focus.X - baseObj.X) * 0.30f * env;
+		offUp = irr::core::vector3df(A.curve_dir * 0.048f * env, 0.f, 0.f);
+	}
+	offObj = (focus - baseObj) * (0.34f * env);
+	offObj.Z += (A.directo && A.rival) ? (0.45f * env) : (0.18f * env);
+	return true;
+}
+
+struct PoseAtaque3D {
+	irr::core::vector3df off{ 0.f, 0.f, 0.f };
+	float pitch = 0.f; // >0 levanta el borde frontal (+Z); <0 clava en picada (-Z)
+	float yaw = 0.f;   // giro hacia el objetivo
+	float roll = 0.f;  // inclinacion lateral 3D (bank) que hace inconfundible la perspectiva
+	float sx = 1.f, sy = 1.f;
+};
+
+PoseAtaque3D CalcularPoseAtacanteEn(float t) {
+	PoseAtaque3D P{};
+	irr::core::vector3df dir, side;
+	float dist = 0.f;
+	EjesAtaque(dir, side, dist);
+
+	// Yaw desde el frente en reposo de la carta hacia la direccion de ataque
+	const irr::core::vector2df fwd0(0.f, A.rival ? 1.f : -1.f);
+	const float crossZ = fwd0.X * dir.Y - fwd0.Y * dir.X;
+	const float dotXY = fwd0.X * dir.X + fwd0.Y * dir.Y;
+	const float maxYaw = std::clamp(std::atan2(crossZ, dotXY), -0.78f, 0.78f);
+
+	const float llegar = A.directo ? std::max(0.5f, dist - 0.15f) : std::max(0.f, dist - 0.58f);
+	const float backDist = (A.pesado || A.directo) ? 0.78f : 0.62f;
+	const float liftPeak = (A.directo && A.rival) ? 2.45f : ((A.pesado || A.directo) ? 2.50f : 2.15f);
+	// Angulos verificados contra el rayo de camara (P0: side=-X -> +pitch mira a camara; P1: side=+X -> -pitch mira a camara)
+	// para mantener siempre el frente de la carta 100% visible sin backface-culling
+	const float pitchUp = A.rival
+		? 0.22f                                          // P1: inclina atras +12.5 deg (sigue visible de frente)
+		: ((A.pesado || A.directo) ? 0.96f : 0.86f);     // P0: se yergue +49..+55 deg hacia la camara
+	const float pitchDive = A.rival
+		? (A.directo ? -0.96f : -0.78f)                  // P1: cae agresivo mirando directo a tu camara (-45/-55 deg)
+		: -0.26f;                                        // P0: picada de -65..-70 deg desde el wind-up manteniendo frente visible
+	const float pitchRebound = A.rival ? -0.32f : 0.34f;
+	const float bankUp = A.curve_dir * 0.44f;            // ~25 deg bank lateral 3D al cargar
+	const float bankDive = -A.curve_dir * 0.40f;         // ~-23 deg contra-bank 3D al tajar
+	const float scalePeak = (A.directo && A.rival) ? 1.48f : ((A.pesado || A.directo) ? 1.32f : 1.24f);
+	const float zImpact = (A.directo && A.rival) ? 3.35f : (A.directo ? 1.05f : 0.62f);
+
+	const irr::core::vector3df atras = dir * (-backDist) + side * (A.curve_dir * 0.34f);
+	const irr::core::vector3df golpe = dir * llegar;
+
 	if(t < AT_SUBE) {
-		const float k = easeOutCubic(t / AT_SUBE);
-		return atras * k + irr::core::vector3df(0, 0, 0.9f * k);
+		// Fase 1: levantamiento alto 3D + retroceso en diagonal + bank lateral + pitch fuerte
+		const float u = clamp01(t / AT_SUBE);
+		const float k = easeOutBack(u * 0.92f) / easeOutBack(0.92f);
+		P.off = atras * k + irr::core::vector3df(0.f, 0.f, liftPeak * easeOutCubic(u));
+		P.pitch = pitchUp * easeOutCubic(u);
+		P.yaw = maxYaw * easeOutCubic(u);
+		P.roll = bankUp * easeOutCubic(u);
+		P.sx = P.sy = 1.f + (scalePeak - 1.f) * easeOutCubic(u);
+		return P;
 	}
 	if(t < AT_CHOQUE) {
-		const float k = std::pow((t - AT_SUBE) / (AT_CHOQUE - AT_SUBE), 3.f);
-		const float kl = (t - AT_SUBE) / (AT_CHOQUE - AT_SUBE);
-		return atras + (golpe - atras) * k + irr::core::vector3df(0, 0, 0.9f - 0.55f * k + 0.8f * std::sin(irr::core::PI * kl));
+		// Fase 2: embestida en arco curvo lateral 3D + clavado frontal + contra-bank
+		const float u = clamp01((t - AT_SUBE) / (AT_CHOQUE - AT_SUBE));
+		const float k = std::pow(u, 2.35f);
+		const float swoopSide = std::sin(irr::core::PI * u) * A.curve_dir * 0.68f;
+		const float arcZ = ((A.directo && A.rival) ? 0.55f : 0.95f) * std::sin(irr::core::PI * u);
+		P.off = atras + (golpe - atras) * k + side * swoopSide + irr::core::vector3df(0.f, 0.f, liftPeak + (zImpact - liftPeak) * k + arcZ);
+		const float diveBlend = std::pow(u, 1.55f);
+		P.pitch = pitchUp + (pitchDive - pitchUp) * diveBlend;
+		P.yaw = maxYaw;
+		P.roll = bankUp + (bankDive - bankUp) * diveBlend;
+		const float stretch = std::sin(irr::core::PI * u) * 0.12f;
+		const float sc = scalePeak + ((A.directo && A.rival) ? 0.14f * k : 0.f);
+		P.sx = sc * (1.f - stretch * 0.55f);
+		P.sy = sc * (1.f + stretch);
+		return P;
+	}
+	if(t < AT_HITSTOP) {
+		// Fase 3a: hit-stop fisico de 75ms con vibracion de choque
+		const float u = (t - AT_CHOQUE) / (AT_HITSTOP - AT_CHOQUE);
+		const float vib = std::sin(u * irr::core::PI * 7.f) * 0.055f;
+		P.off = golpe + side * vib + irr::core::vector3df(0.f, 0.f, zImpact);
+		P.pitch = pitchDive;
+		P.yaw = maxYaw;
+		P.roll = bankDive;
+		P.sx = scalePeak * 1.08f;
+		P.sy = scalePeak * 0.93f;
+		return P;
 	}
 	if(t < AT_VUELVE) {
-		const float k = std::sin(irr::core::PI * (t - AT_CHOQUE) / (AT_VUELVE - AT_CHOQUE));
-		return golpe - dir * (0.18f * k) + irr::core::vector3df(0, 0, 0.35f);
+		// Fase 3b: rebote elastico hacia atras
+		const float u = clamp01((t - AT_HITSTOP) / (AT_VUELVE - AT_HITSTOP));
+		const float k = easeOutCubic(u);
+		P.off = golpe - dir * (0.48f * k) + irr::core::vector3df(0.f, 0.f, zImpact + 0.55f * std::sin(irr::core::PI * u));
+		P.pitch = pitchDive * (1.f - k) + pitchRebound * k;
+		P.yaw = maxYaw * (1.f - 0.3f * k);
+		P.roll = bankDive * (1.f - k);
+		P.sx = P.sy = 1.f + (scalePeak - 1.f) * (1.f - 0.45f * k);
+		return P;
 	}
-	const float k = clamp01((t - AT_VUELVE) / (A.dur - AT_VUELVE));
-	const float e = k < 0.5f ? 4 * k * k * k : 1 - std::pow(-2 * k + 2, 3.f) / 2;
-	return golpe * (1 - e) + irr::core::vector3df(0, 0, 0.35f * (1 - e));
+	// Fase 4: regreso en arco elegante y aterrizaje amortiguado
+	const float u = clamp01((t - AT_VUELVE) / std::max(1.f, A.dur - AT_VUELVE));
+	const float e = (u < 0.5f) ? (4.f * u * u * u) : (1.f - std::pow(-2.f * u + 2.f, 3.f) * 0.5f);
+	const irr::core::vector3df startPos = golpe - dir * 0.48f;
+	const float hopZ = 0.42f * std::sin(irr::core::PI * u);
+	P.off = startPos * (1.f - e) + irr::core::vector3df(0.f, 0.f, zImpact * (1.f - e) + hopZ);
+	P.pitch = pitchRebound * (1.f - e);
+	P.yaw = maxYaw * 0.70f * (1.f - e);
+	P.roll = 0.f;
+	const float landCushion = (u > 0.82f) ? (std::sin((u - 0.82f) / 0.18f * irr::core::PI) * 0.06f) : 0.f;
+	const float sc = 1.f + (scalePeak - 1.f) * 0.55f * (1.f - e);
+	P.sx = sc * (1.f + landCushion);
+	P.sy = sc * (1.f - landCushion * 0.8f);
+	return P;
+}
+
+irr::core::vector3df OffsetAtaque(float t) {
+	return CalcularPoseAtacanteEn(t).off;
+}
+
+// Reaccion fisica 3D violenta e inconfundible de la carta defensora al recibir el impacto
+bool CalcularPoseDefensor(PoseAtaque3D& P) {
+	if(!A.objetivo || A.t < AT_CHOQUE)
+		return false;
+	const float td = A.t - AT_CHOQUE;
+	if(td >= AT_RECOIL_DUR)
+		return false;
+	irr::core::vector3df dir, side;
+	float dist = 0.f;
+	EjesAtaque(dir, side, dist);
+
+	const float u = clamp01(td / AT_RECOIL_DUR);
+	const float fuerza = A.fuerte ? 1.38f : (A.pesado ? 1.18f : 0.96f);
+
+	// Empuje contundente hacia atras + salto alto 3D + rebote amortiguado al caer
+	const float pushEnv = (u < 0.15f) ? easeOutCubic(u / 0.15f) : std::exp(-(u - 0.15f) * 3.8f);
+	const float vib = std::exp(-u * 5.8f) * std::sin(u * irr::core::PI * 7.f);
+	const float hopZ = std::sin(irr::core::PI * std::pow(u, 0.65f)) * 1.15f * fuerza;
+
+	P.off = dir * (0.95f * fuerza * pushEnv) + side * (0.14f * fuerza * vib) + irr::core::vector3df(0.f, 0.f, hopZ);
+	// Pitch orientado hacia la camara (~41 deg): la carta vuela y se inclina en 3D sin voltear el dorso hacia la camara
+	const float pitchSign = A.rival ? -1.f : 1.f;
+	P.pitch = pitchSign * 0.72f * fuerza * pushEnv * (0.84f + 0.16f * std::cos(u * irr::core::PI * 3.5f));
+	P.roll = A.curve_dir * 0.46f * fuerza * std::exp(-u * 3.2f) * std::sin(u * irr::core::PI * 2.5f);
+	P.yaw = A.curve_dir * 0.16f * fuerza * pushEnv;
+	const float sq = std::exp(-u * 6.f) * std::cos(u * irr::core::PI * 5.f) * 0.09f * fuerza;
+	P.sx = 1.f + sq;
+	P.sy = 1.f - sq;
+	return true;
+}
+
+// Anillo 3D real proyectado en perspectiva sobre el plano del tablero (Z = zPlane)
+void DibujarAnillo3DTablero(const irr::core::vector3df& centro, float rInt, float rExt, float rotAng, SColor col, bool sumar = true) {
+	constexpr int SEG = 28;
+	const float step = irr::core::PI * 2.f / (float)SEG;
+	for(int i = 0; i < SEG; ++i) {
+		const float a0 = rotAng + i * step;
+		const float a1 = rotAng + (i + 1) * step;
+		const vector2df q[4] = {
+			Pantalla(centro + irr::core::vector3df(std::cos(a0) * rExt, std::sin(a0) * rExt, 0.f)),
+			Pantalla(centro + irr::core::vector3df(std::cos(a1) * rExt, std::sin(a1) * rExt, 0.f)),
+			Pantalla(centro + irr::core::vector3df(std::cos(a0) * rInt, std::sin(a0) * rInt, 0.f)),
+			Pantalla(centro + irr::core::vector3df(std::cos(a1) * rInt, std::sin(a1) * rInt, 0.f))
+		};
+		Quad(tBlanco, q, col, sumar);
+	}
+}
+
+// Reticulo 3D de fijacion sobre la casilla objetivo + linea laser energetica (reemplaza la vieja flecha plana)
+void DibujarReticuloObjetivo3D(float prog, float alfa, SColor col) {
+	if(alfa <= 0.01f)
+		return;
+	const float seg = TiempoSegundos();
+	const irr::core::vector3df dst(A.destino.X, A.destino.Y, 0.04f);
+	const irr::core::vector3df org(A.origen.X, A.origen.Y, 0.06f);
+	const float lock = easeOutCubic(clamp01(prog));
+	const float rBase = 0.62f + (1.f - lock) * 0.55f;
+
+	// Dos anillos 3D contrarrotando en perspectiva sobre el objetivo
+	DibujarAnillo3DTablero(dst, rBase * 0.88f, rBase, seg * 2.8f, escala(col, 0.78f * alfa), true);
+	DibujarAnillo3DTablero(dst, rBase * 0.54f, rBase * 0.62f, -seg * 4.2f, escala(SColor(255, 255, 245, 210), 0.62f * alfa), true);
+
+	// 4 marcas cardinales 3D apuntando hacia el centro del objetivo
+	for(int k = 0; k < 4; ++k) {
+		const float ang = seg * 2.8f + k * (irr::core::PI * 0.5f);
+		const irr::core::vector3df u(std::cos(ang), std::sin(ang), 0.f);
+		const irr::core::vector3df s(-u.Y, u.X, 0.f);
+		const float r0 = rBase * 0.72f, r1 = rBase * 1.18f, hw = 0.055f;
+		const vector2df q[4] = {
+			Pantalla(dst + u * r0 - s * hw), Pantalla(dst + u * r0 + s * hw),
+			Pantalla(dst + u * r1 - s * hw), Pantalla(dst + u * r1 + s * hw)
+		};
+		Quad(tBlanco, q, escala(SColor(255, 255, 244, 200), 0.85f * alfa), true);
+	}
+
+	// Haz energetico fino 3D conectando origen -> objetivo durante el lock-on
+	const vector2df p0 = Pantalla(org);
+	const vector2df p1 = Pantalla(org + (dst - org) * lock);
+	const vector2df d = p1 - p0;
+	const float len = d.getLength();
+	if(len > 4.f) {
+		const vector2df n(-d.Y / len, d.X / len);
+		const float H = (float)mainGame->driver->getScreenSize().Height;
+		const float wOut = H * 0.0085f, wIn = H * 0.0032f;
+		const vector2df qOut[4] = { p0 + n * wOut, p1 + n * wOut, p0 - n * wOut, p1 - n * wOut };
+		const vector2df qIn[4] = { p0 + n * wIn, p1 + n * wIn, p0 - n * wIn, p1 - n * wIn };
+		Quad(tBlanco, qOut, escala(col, 0.42f * alfa), true);
+		Quad(tBlanco, qIn, escala(SColor(255, 255, 250, 232), 0.80f * alfa), true);
+	}
+}
+
+// Dibuja un tajo luminoso afilado estilo Master Duel (nucleo blanco incandescente + halo)
+void DibujarTajoUnaHoja(vector2df centro, float largo, float grosor, float ang, float prog, SColor haloCol, float alfa) {
+	if(alfa <= 0.01f || largo <= 2.f)
+		return;
+	const vector2df u(std::cos(ang), std::sin(ang));
+	const vector2df n(-u.Y, u.X);
+	const float halfL = largo * 0.5f * (0.20f + 0.80f * easeOutCubic(std::min(1.f, prog * 4.2f)));
+	const float sweep = (prog - 0.22f) * largo * 0.24f;
+	const vector2df pMid = centro + u * sweep;
+	const vector2df p0 = pMid - u * halfL;
+	const vector2df p1 = pMid + u * halfL;
+
+	auto dibujarRombo = [&](float w, SColor colCenter, SColor colTip) {
+		const vector2df qA[4] = { p0, pMid + n * w, pMid - n * w, p1 };
+		const SColor cols[4] = { colTip, colCenter, colCenter, colTip };
+		Quad4(tBlanco, qA, cols, true);
+	};
+
+	const SColor tip0(0, haloCol.getRed(), haloCol.getGreen(), haloCol.getBlue());
+	dibujarRombo(grosor * 2.4f, escala(haloCol, 0.72f * alfa), tip0);
+	dibujarRombo(grosor * 0.92f, escala(SColor(255, 255, 254, 244), 0.98f * alfa), SColor(0, 255, 254, 244));
+}
+
+void DibujarSombraCargaAtaque() {
+	if(!A.carta || A.t < 0.f)
+		return;
+	const PoseAtaque3D P = CalcularPoseAtacanteEn(A.t);
+	const float z = P.off.Z;
+	const irr::core::vector3df suelo(A.origen.X + P.off.X, A.origen.Y + P.off.Y, 0.015f);
+	const float H = (float)mainGame->driver->getScreenSize().Height;
+
+	// Sombra proyectada en el tablero que se separa visiblemente al elevarse la carta en 3D
+	if(z > 0.05f) {
+		const vector2df pSombra = Pantalla(suelo);
+		const float sAlfa = clamp01(z / 0.7f) * 0.62f;
+		const float sTam = H * (0.125f + z * 0.028f);
+		Icono(tDisco, pSombra.X, pSombra.Y, sTam, SColor((irr::u32)(255 * sAlfa), 3, 4, 9), false);
+	}
+
+	// Anillo de carga 3D en el suelo bajo el atacante + reticulo 3D sobre el objetivo
+	if(A.t < AT_CHOQUE + 120.f) {
+		const float fadeOut = (A.t > AT_SUBE) ? (1.f - clamp01((A.t - AT_SUBE) / (AT_CHOQUE + 120.f - AT_SUBE))) : 1.f;
+		const float chargeP = clamp01(A.t / AT_SUBE);
+		const SColor cRing = A.rival
+			? SColor(255, 248, 76, 68)
+			: (A.fuerte ? SColor(255, 255, 148, 48) : SColor(255, 255, 212, 82));
+
+		if(chargeP * fadeOut > 0.02f) {
+			const irr::core::vector3df org(A.origen.X, A.origen.Y, 0.03f);
+			const float rC = 0.52f + 0.48f * easeOutCubic(chargeP);
+			DibujarAnillo3DTablero(org, rC * 0.82f, rC, TiempoSegundos() * 3.2f, escala(cRing, 0.72f * fadeOut), true);
+		}
+		DibujarReticuloObjetivo3D(A.t / (AT_SUBE * 0.72f), fadeOut, cRing);
+	}
+
+	// Anillo 3D expansivo real sobre el tablero al momento del impacto
+	if(A.tajo_t >= 0.f) {
+		const float p = clamp01(A.tajo_t / 420.f);
+		const float al = (1.f - p) * (1.f - p);
+		const SColor cImp = A.rival
+			? SColor(255, 255, 86, 72)
+			: (A.fuerte ? SColor(255, 255, 156, 52) : SColor(255, 255, 218, 96));
+		const irr::core::vector3df dst(A.destino.X, A.destino.Y, 0.05f);
+		const float rMax = (A.directo || A.fuerte) ? 2.65f : (A.pesado ? 2.15f : 1.70f);
+		const float rExt = 0.35f + rMax * easeOutCubic(p);
+		const float rInt = std::max(0.1f, rExt - (0.34f * (1.f - p * 0.65f)));
+		DibujarAnillo3DTablero(dst, rInt, rExt, p * 1.4f, escala(cImp, 0.88f * al), true);
+		if(p < 0.7f) {
+			const float p2 = p / 0.7f;
+			const float r2 = 0.25f + rMax * 0.65f * easeOutCubic(p2);
+			DibujarAnillo3DTablero(dst, std::max(0.05f, r2 - 0.16f), r2, -p2 * 2.f, escala(SColor(255, 255, 250, 224), 0.75f * (1.f - p2)), true);
+		}
+	}
+}
+
+void DibujarVinetaGolpeDirecto(float dt) {
+	if(A.vineta_t < 0.f)
+		return;
+	A.vineta_t += dt;
+	const float durV = 480.f;
+	if(A.vineta_t >= durV) {
+		A.vineta_t = -1.f;
+		return;
+	}
+	const float k = A.vineta_t / durV;
+	const float al = (k < 0.12f) ? (k / 0.12f) : std::pow(1.f - (k - 0.12f) / 0.88f, 1.5f);
+	const auto sz = mainGame->driver->getScreenSize();
+	const float W = (float)sz.Width, H = (float)sz.Height;
+	const float bw = W * 0.15f, bh = H * 0.16f;
+	const SColor cEdge = escala(SColor(205, 232, 26, 34), al);
+	const SColor cZero(0, 232, 26, 34);
+	RectV(0.f, 0.f, W, bh, cEdge, cZero);
+	RectV(0.f, H - bh, W, H, cZero, cEdge);
+	RectH(0.f, 0.f, bw, H, cEdge, cZero);
+	RectH(W - bw, 0.f, W, H, cZero, cEdge);
 }
 
 void AvanzarAtaque(float dt) {
-	if(!A.carta || A.t < 0)
+	if(!A.carta || A.t < 0.f)
 		return;
-	if(A.pre > 0) {
-		A.pre -= dt;
-		return;
-	}
 	A.t += dt;
+	if(!A.despego && A.t >= AT_SUBE) {
+		A.despego = true;
+		SonidoUltra("attack_whoosh", 80.f);
+	}
+	if(A.tajo_t >= 0.f) {
+		A.tajo_t += dt;
+		if(A.tajo_t > 440.f)
+			A.tajo_t = -1.f;
+	}
 	if(!A.golpe && A.t >= AT_CHOQUE) {
-		if(A.fuerte || A.directo) {
-			const int n = A.directo ? 7 : 5;
-			for(int i = 0; i < n; ++i)
-				ExplosionEn(A.destino + irr::core::vector3df(azar(-0.55f, 0.55f), azar(-0.45f, 0.45f), 0.1f), A.directo ? 0.2f : 0.16f, i * 85.f);
-		}
 		A.golpe = true;
+		A.tajo_t = 0.f;
+		SonidoUltra((A.directo || A.fuerte || A.pesado) ? "attack_heavy" : "attack_impact", 80.f);
+		const SColor colImp = A.rival
+			? SColor(255, 255, 88, 72)
+			: (A.fuerte ? SColor(255, 255, 162, 56) : SColor(255, 255, 214, 92));
+
 		const float H = (float)mainGame->driver->getScreenSize().Height;
-		if(!E.activo) {
-			E.grande = false;
-			E.extra = false;
-			E.tinte = SColor(255, 255, 165, 70);
+		const irr::core::vector3df pMundoImp = (A.directo && A.rival)
+			? (A.destino + irr::core::vector3df(0.f, -0.9f, 2.0f))
+			: (A.destino + irr::core::vector3df(0.f, 0.f, 0.35f));
+		const vector2df pImp = Pantalla(pMundoImp);
+
+		// Chispas direccionales afiladas disparando a lo largo del tajo y del retroceso (sin tapar al defensor con manchas)
+		const int nSparks = (A.directo || A.fuerte) ? 38 : (A.pesado ? 26 : 18);
+		for(int i = 0; i < nSparks; ++i) {
+			const float baseAng = (i % 3 == 0) ? (A.tajo_ang + ((i & 1) ? 0.f : irr::core::PI)) : azar(0.f, irr::core::PI * 2.f);
+			const float ang = baseAng + azar(-0.28f, 0.28f);
+			const float vel = azar(0.45f, (A.fuerte || A.directo) ? 1.55f : 1.05f) * (H / 640.f);
+			AgregarParticula(
+				pImp + vector2df(azar(-8.f, 8.f), azar(-8.f, 8.f)),
+				vector2df(std::cos(ang) * vel, std::sin(ang) * vel),
+				azar(280.f, 640.f),
+				azar(0.012f, 0.026f) * H,
+				0.0007f * (H / 640.f),
+				(i % 3 == 0) ? SColor(255, 255, 252, 238) : colImp,
+				true);
 		}
-		const vector2df pImp = Pantalla(A.destino + irr::core::vector3df(0, 0, 0.1f));
-		Impacto(pImp, H * (A.directo ? 0.24f : 0.17f));
-		Sacudir((A.directo || A.fuerte) ? 0.4f : 0.22f, (A.directo || A.fuerte) ? 750.f : 450.f);
-		if((A.directo || A.fuerte) && (!gGameConfig || gGameConfig->ultra_duel_vfx) && mainGame && mainGame->driver) {
+		if(A.fuerte || A.directo) {
+			for(int i = 0; i < (A.directo ? 4 : 3); ++i)
+				ExplosionEn(A.destino + irr::core::vector3df(azar(-0.48f, 0.48f), azar(-0.38f, 0.38f), 0.14f), A.directo ? 0.17f : 0.14f, i * 75.f);
+		}
+
+		const float shakeStr = (A.directo || A.fuerte) ? 0.52f : (A.pesado ? 0.36f : (A.atk >= 1500 ? 0.25f : 0.16f));
+		const float shakeDur = (A.directo || A.fuerte) ? 760.f : (A.pesado ? 560.f : 420.f);
+		Sacudir(shakeStr, shakeDur);
+
+		if(A.directo && A.rival)
+			A.vineta_t = 0.f;
+
+		if((!gGameConfig || gGameConfig->ultra_duel_vfx) && mainGame && mainGame->driver) {
 			const auto scr = mainGame->driver->getScreenSize();
 			if(scr.Width > 0 && scr.Height > 0) {
-				shaders::TriggerShockwave(
-					pImp.X / (float)scr.Width,
-					pImp.Y / (float)scr.Height,
-					A.directo ? 0.58f : 0.48f,
-					A.directo ? 0.84f : 0.64f,
-					A.directo ? 0.038f : 0.030f,
-					SColor(255, 255, 178, 72));
+				const float swRad = A.directo ? 0.65f : (A.fuerte ? 0.54f : (A.pesado ? 0.42f : 0.32f));
+				const float swDur = A.directo ? 0.85f : (A.fuerte ? 0.68f : (A.pesado ? 0.54f : 0.44f));
+				const float swStr = A.directo ? 0.044f : (A.fuerte ? 0.034f : (A.pesado ? 0.025f : 0.018f));
+				shaders::TriggerShockwave(pImp.X / (float)scr.Width, pImp.Y / (float)scr.Height, swRad, swDur, swStr, colImp);
 			}
 		}
 	}
-	if(A.t >= A.dur)
+	if(A.t >= A.dur && A.vineta_t < 0.f)
 		A = Ataque{};
+	else if(A.t >= A.dur) {
+		A.carta = nullptr;
+		A.objetivo = nullptr;
+		A.t = -1.f;
+	}
 }
 
 void DibujarEstela() {
-	if(A.carta && A.t >= 0) {
-		// flecha amarilla que apunta al objetivo (o a la mano rival en ataque directo)
-		const float tf = AT_FLECHA - A.pre + A.t;
-		if(tf < AT_FLECHA + 280) {
-			const float al = tf < AT_FLECHA ? 1.f : 1 - clamp01((tf - AT_FLECHA) / 280.f);
-			FlechaAtaque(A.origen + irr::core::vector3df(0, 0, 0.05f), A.destino + irr::core::vector3df(0, 0, 0.05f), clamp01(tf / 320.f), al);
-		}
-	}
-	if(A.carta && A.fuerte && A.t > AT_SUBE * 0.5f && A.t < AT_CHOQUE + 60) {
-		// el monstruo fuerte embiste envuelto en fuego
-		const float H = (float)mainGame->driver->getScreenSize().Height;
-		const vector2df p = Pantalla(A.origen + OffsetAtaque(A.t));
-		for(int i = 0; i < 5; ++i) {
-			const float f = std::fmod(reloj / 160.f + i * 0.2f, 1.f);
-			Brillo(vector2df(p.X + std::sin(i * 2.1f + reloj / 70.f) * H * 0.03f, p.Y - f * H * 0.08f), H * (0.1f - f * 0.05f),
-				   escala(i % 2 ? SColor(255, 255, 110, 20) : SColor(255, 255, 190, 60), 0.6f * (1 - f)));
-		}
-	}
-	if(!A.carta || A.t < AT_SUBE * 0.6f || A.t > AT_VUELVE + 120)
+	if(!A.carta || A.t < 0.f)
 		return;
-	const float a = A.t < AT_CHOQUE ? clamp01((A.t - AT_SUBE * 0.6f) / 150.f) : 1 - clamp01((A.t - AT_CHOQUE) / 230.f);
+
 	const float H = (float)mainGame->driver->getScreenSize().Height;
-	const SColor col(255, 255, 170, 70);
-	for(int i = 0; i < 8; ++i) {
-		const float tt = std::max(0.f, std::min(A.t, AT_CHOQUE) - i * 22.f);
-		const vector2df p = Pantalla(A.origen + OffsetAtaque(tt));
-		Brillo(p, H * (0.16f - i * 0.012f), escala(col, a * (0.45f - i * 0.045f)));
+	const SColor col = A.rival
+		? SColor(255, 255, 82, 68)
+		: (A.fuerte ? SColor(255, 255, 148, 48) : SColor(255, 255, 206, 80));
+
+	// 1) Aura energetica envolviendo al atacante fuerte durante el impulso y la embestida
+	if((A.fuerte || A.pesado) && A.t > AT_SUBE * 0.35f && A.t < AT_HITSTOP + 80.f) {
+		const float seg = TiempoSegundos();
+		const vector2df p = Pantalla(A.origen + CalcularPoseAtacanteEn(A.t).off);
+		const int nf = A.fuerte ? 6 : 3;
+		for(int i = 0; i < nf; ++i) {
+			const float f = std::fmod(seg * 6.2f + i * (1.f / (float)nf), 1.f);
+			Brillo(vector2df(p.X + std::sin(i * 2.1f + seg * 15.f) * H * 0.035f, p.Y - f * H * 0.09f),
+				   H * (0.11f - f * 0.055f),
+				   escala(i % 2 ? col : SColor(255, 255, 230, 128), 0.56f * (1.f - f)));
+		}
+	}
+
+	// 2) Cinta luminosa 3D siguiendo la trayectoria curva real de la embestida
+	if(A.t > AT_SUBE * 0.85f && A.t < AT_VUELVE + 90.f) {
+		const float a = (A.t < AT_HITSTOP)
+			? clamp01((A.t - AT_SUBE * 0.85f) / 90.f)
+			: (1.f - clamp01((A.t - AT_HITSTOP) / 200.f));
+		if(a > 0.01f) {
+			const float tCap = std::min(A.t, AT_CHOQUE);
+			constexpr int N = 11;
+			vector2df pts[N];
+			for(int i = 0; i < N; ++i) {
+				const float ts = std::max(AT_SUBE * 0.7f, tCap - (float)i * 16.f);
+				pts[i] = Pantalla(A.origen + CalcularPoseAtacanteEn(ts).off);
+			}
+			for(int i = 0; i < N - 1; ++i) {
+				const vector2df d = pts[i] - pts[i + 1];
+				const float len = d.getLength();
+				if(len < 1.f) continue;
+				const vector2df n(-d.Y / len, d.X / len);
+				const float f0 = 1.f - (float)i / (float)(N - 1);
+				const float f1 = 1.f - (float)(i + 1) / (float)(N - 1);
+				const float wBase = H * (A.fuerte ? 0.050f : (A.pesado ? 0.042f : 0.034f));
+				const float w0 = wBase * f0, w1 = wBase * f1;
+				const vector2df q[4] = { pts[i] + n * w0, pts[i + 1] + n * w1, pts[i] - n * w0, pts[i + 1] - n * w1 };
+				const SColor c0 = escala(col, 0.58f * a * f0);
+				const SColor c1 = escala(col, 0.58f * a * f1);
+				const SColor cols[4] = { c0, c1, c0, c1 };
+				Quad4(tBlanco, q, cols, true);
+			}
+			Brillo(pts[0], H * (A.fuerte ? 0.18f : 0.14f), escala(SColor(255, 255, 248, 210), 0.50f * a));
+		}
+	}
+
+	// 3) Tajo diagonal gigante estilo Master Duel (y doble cruz en >=2500 ATK o ataque directo)
+	if(A.tajo_t >= 0.f && A.tajo_t < 360.f) {
+		const float p = clamp01(A.tajo_t / 340.f);
+		const float al = (p < 0.14f) ? (p / 0.14f) : std::pow(1.f - (p - 0.14f) / 0.86f, 1.45f);
+		const irr::core::vector3df pMundoImp = (A.directo && A.rival)
+			? (A.destino + irr::core::vector3df(0.f, -0.9f, 2.0f))
+			: (A.destino + irr::core::vector3df(0.f, 0.f, 0.35f));
+		const vector2df pImp = Pantalla(pMundoImp);
+		const float largo = H * (A.directo ? 0.62f : (A.fuerte ? 0.54f : (A.pesado ? 0.46f : 0.38f)));
+		const float grosor = H * ((A.fuerte || A.directo) ? 0.028f : 0.022f) * (1.f - 0.52f * p);
+
+		// Destello breve de contacto (sin tapar al defensor con una nube opaca)
+		if(p < 0.32f)
+			Brillo(pImp, largo * 0.65f, escala(SColor(255, 255, 252, 236), (1.f - p / 0.32f) * 0.92f));
+		DibujarTajoUnaHoja(pImp, largo, grosor, A.tajo_ang, p, col, al);
+
+		if((A.pesado || A.fuerte || A.directo) && A.tajo_t >= 32.f) {
+			const float p2 = clamp01((A.tajo_t - 32.f) / 310.f);
+			const float al2 = (p2 < 0.14f) ? (p2 / 0.14f) : std::pow(1.f - (p2 - 0.14f) / 0.86f, 1.45f);
+			DibujarTajoUnaHoja(pImp, largo * 0.88f, grosor * 0.90f, A.tajo_ang + 1.54f, p2, col, al2 * 0.95f);
+		}
 	}
 }
 }
@@ -2541,27 +3160,74 @@ int StartAttack(ClientCard* atacante, ClientCard* objetivo, float xd, float yd) 
 		return 0;
 	A = Ataque{};
 	A.carta = atacante;
+	A.objetivo = objetivo;
 	A.origen = atacante->curPos;
-	A.destino = objetivo ? objetivo->curPos : irr::core::vector3df(xd, yd, 0);
+	A.destino = objetivo ? objetivo->curPos : irr::core::vector3df(xd, yd, 0.f);
 	A.directo = !objetivo;
-	if(A.directo) // apunta a la mano del rival
-		A.destino = irr::core::vector3df(FIELD_X, atacante->controler == 0 ? -3.4f : 4.62f, 0);
+	A.rival = (atacante->controler == 1);
+	if(A.directo)
+		A.destino = irr::core::vector3df(FIELD_X, A.rival ? 4.45f : -3.35f, 0.f);
+	A.atk = atacante->attack;
+	A.pesado = atacante->attack >= 2500;
 	A.fuerte = atacante->attack >= 3000;
-	A.pre = AT_FLECHA;
-	A.t = 0;
+	A.curve_dir = (A.origen.X <= FIELD_X) ? -1.f : 1.f;
+	A.tajo_ang = A.rival ? 0.56f : -0.60f;
+	A.t = 0.f;
 	if(_wgetenv(L"FINO_LOG"))
 		if(FILE* f = _wfopen(_wgetenv(L"FINO_LOG"), L"a")) {
 			fprintf(f, "inicio ataque %lld\n", (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
 			fclose(f);
 		}
-	return (int)std::ceil((A.dur + A.pre) * 60.f / 1000.f);
+	return (int)std::ceil((AT_VUELVE + 160.f) * 60.f / 1000.f);
 }
 
 bool AtaqueOffset(const ClientCard* pcard, float* x, float* y, float* z) {
-	if(!A.carta || pcard != A.carta || A.t < 0)
+	if(!A.carta || pcard != A.carta || A.t < 0.f)
 		return false;
 	const auto o = OffsetAtaque(A.t);
 	*x = o.X, *y = o.Y, *z = o.Z;
+	return true;
+}
+
+bool AtaqueTransform(const ClientCard* pcard, float* m16) {
+	if(!pcard || !m16 || A.t < 0.f)
+		return false;
+	irr::core::vector3df dir, side;
+	float dist = 0.f;
+	if(A.carta && pcard == A.carta) {
+		EjesAtaque(dir, side, dist);
+		const PoseAtaque3D P = CalcularPoseAtacanteEn(A.t);
+		AplicarTransformMundo3D(m16, dir, side, P.yaw, P.pitch, P.roll, P.sx, P.sy, P.off);
+		return true;
+	}
+	if(A.objetivo && pcard == A.objetivo && (pcard->location & LOCATION_MZONE)) {
+		PoseAtaque3D P{};
+		if(CalcularPoseDefensor(P)) {
+			EjesAtaque(dir, side, dist);
+			AplicarTransformMundo3D(m16, dir, side, P.yaw, P.pitch, P.roll, P.sx, P.sy, P.off);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool AtaqueFantasmaTransform(const ClientCard* pcard, int paso, float* m16, float* outAlpha) {
+	if(!pcard || !m16 || !outAlpha || !A.carta || pcard != A.carta || A.t < AT_SUBE || A.t > AT_VUELVE)
+		return false;
+	const float fadeOut = (A.t < AT_HITSTOP)
+		? clamp01((A.t - AT_SUBE) / 65.f)
+		: (1.f - clamp01((A.t - AT_HITSTOP) / (AT_VUELVE - AT_HITSTOP)));
+	if(fadeOut <= 0.02f)
+		return false;
+	const float dtBack = (float)paso * 34.f;
+	const float tg = std::max(AT_SUBE * 0.75f, std::min(A.t, AT_CHOQUE) - dtBack);
+	irr::core::vector3df dir, side;
+	float dist = 0.f;
+	EjesAtaque(dir, side, dist);
+	const PoseAtaque3D P = CalcularPoseAtacanteEn(tg);
+	AplicarTransformMundo3D(m16, dir, side, P.yaw, P.pitch, P.roll, P.sx, P.sy, P.off);
+	const float baseAlpha = (paso == 1) ? 0.36f : ((paso == 2) ? 0.22f : 0.12f);
+	*outAlpha = baseAlpha * fadeOut;
 	return true;
 }
 

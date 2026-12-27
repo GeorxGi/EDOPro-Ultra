@@ -556,6 +556,13 @@ std::vector<SettingsRow> ConstruirFilasCategoria(SettingsCat cat) {
 		AddToggleChk(gs.chkEnableMusic, L"Enable background music", L"Activar música de fondo");
 		AddSliderScr(gs.scrMusicVolume, true, L"Music volume", L"Volumen de música");
 		AddToggleChk(gs.chkLoopMusic, L"Loop background music", L"Repetir música en bucle");
+
+		AddSection(L"EDOPro Ultra Tactile SFX", L"SFX táctiles de EDOPro Ultra", SColor(255, 238, 194, 86));
+		AddToggleBool(&gGameConfig->ultra_ui_sfx,
+					  L"Card & UI tactile SFX",
+					  L"Sonidos táctiles de cartas e interfaz",
+					  L"Card hover slides, action chimes, chain reaction alerts and synced attack hits.",
+					  L"Roce al pasar sobre cartas, menú de acciones, alerta de cadenas e impactos sincronizados.");
 		break;
 	}
 	case SettingsCat::GRAPHICS: {
@@ -1578,12 +1585,12 @@ bool SettingsEvent(const irr::SEvent& ev) {
 
 		// Clic fuera del modal cierra guardando
 		if(!GS.modal_rect.isPointInside(p)) {
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 60.f)) SonidoMomento("boton_raton");
 			CerrarModalSettings();
 			return true;
 		}
 		if(GS.close_rect.isPointInside(p) || GS.save_close_rect.isPointInside(p)) {
-			SonidoMomento("boton_raton");
+			if(!SonidoUltra("ui_cancel", 60.f)) SonidoMomento("boton_raton");
 			CerrarModalSettings();
 			return true;
 		}
@@ -1591,7 +1598,7 @@ bool SettingsEvent(const irr::SEvent& ev) {
 		for(int i = 0; i < (int)SettingsCat::COUNT; ++i) {
 			if(GS.cat_rects[i].isPointInside(p)) {
 				if(GS.cat != (SettingsCat)i) {
-					SonidoMomento("boton_raton");
+					if(!SonidoUltra("action_select", 45.f)) SonidoMomento("boton_raton");
 					GS.cat = (SettingsCat)i;
 					GS.scroll = GS.scroll_obj = 0.f;
 				}
@@ -1608,7 +1615,11 @@ bool SettingsEvent(const irr::SEvent& ev) {
 		for(const auto& h : GS.hits) {
 			if(!h.rect.isPointInside(p))
 				continue;
-			SonidoMomento("boton_raton");
+			if(h.type == 0 || h.type == 1) {
+				if(!SonidoUltra("ui_toggle", 45.f)) SonidoMomento("boton_raton");
+			} else {
+				if(!SonidoUltra("action_select", 45.f)) SonidoMomento("boton_raton");
+			}
 			switch(h.type) {
 			case 0: // TOGGLE_CHK
 				if(h.chk && h.chk->isEnabled()) {
@@ -1689,6 +1700,7 @@ bool SettingsEvent(const irr::SEvent& ev) {
 					gGameConfig->ultra_glass_blur = true;
 					gGameConfig->ultra_card_keywords = true;
 					gGameConfig->ultra_duel_vfx = true;
+					gGameConfig->ultra_ui_sfx = true;
 				}
 				break;
 			}

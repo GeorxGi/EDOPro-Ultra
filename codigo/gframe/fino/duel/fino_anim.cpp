@@ -837,9 +837,13 @@ void DibujarBarra(float dt) {
 	};
 
 	const BotonB* tooltipBtn = nullptr;
+	static int ultHoverDock = -1;
+	int curHoverDock = -1;
 	for(size_t i = 0; i < barra.size(); ++i) {
 		auto& b = barra[i];
 		const bool encima = b.r.isPointInside(raton);
+		if(encima)
+			curHoverDock = (int)i;
 		float& ht = hover_t[std::min<size_t>(i, 15)];
 		ht = clamp01(ht + (encima ? dt / 55.f : -dt / 150.f));
 		const float he = easeOutCubic(ht);
@@ -902,6 +906,11 @@ void DibujarBarra(float dt) {
 
 		if(encima && !b.ayuda.empty())
 			tooltipBtn = &b;
+	}
+	if(curHoverDock != ultHoverDock) {
+		if(curHoverDock >= 0)
+			SonidoUltra("ui_hover", 55.f);
+		ultHoverDock = curHoverDock;
 	}
 
 	DibujarPanelMusica(s);
